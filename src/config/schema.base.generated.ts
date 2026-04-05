@@ -22060,6 +22060,9 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
             type: "integer",
             minimum: 0,
             maximum: 2147483647,
+            title: "Plugin Hook Timeout (ms)",
+            description:
+              "Maximum execution time in milliseconds for each async plugin hook handler (default: 30000). If a handler exceeds this limit it is skipped with a warning and the run proceeds. Set to 0 to disable the timeout.",
           },
           allow: {
             type: "array",
@@ -26342,7 +26345,7 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
     },
     "plugins.hookTimeoutMs": {
       label: "Plugin Hook Timeout (ms)",
-      help: "Maximum execution time in milliseconds for each async plugin hook handler (default: 10000). If a handler exceeds this limit it is skipped with a warning and the run proceeds. Set to 0 to disable the timeout.",
+      help: "Maximum execution time in milliseconds for each async plugin hook handler (default: 30000). If a handler exceeds this limit it is skipped with a warning and the run proceeds. Set to 0 to disable the timeout.",
       tags: ["performance"],
     },
     "plugins.allow": {
