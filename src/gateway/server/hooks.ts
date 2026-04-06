@@ -34,7 +34,7 @@ export function createGatewayHooksRequestHandler(params: {
     enqueueSystemEvent(value.text, {
       sessionKey,
       trusted: false,
-      wakeRequested: value.mode === "now",
+      wakeRequested: true,
     });
     if (value.mode === "now") {
       requestHeartbeatNow({ reason: "hook:wake" });
@@ -95,7 +95,7 @@ export function createGatewayHooksRequestHandler(params: {
         if (!result.delivered) {
           enqueueSystemEvent(`${prefix}: ${summary}`.trim(), {
             sessionKey: mainSessionKey,
-            wakeRequested: value.wakeMode === "now",
+            wakeRequested: true,
           });
           if (value.wakeMode === "now") {
             requestHeartbeatNow({ reason: `hook:${jobId}` });
@@ -105,7 +105,7 @@ export function createGatewayHooksRequestHandler(params: {
         logHooks.warn(`hook agent failed: ${String(err)}`);
         enqueueSystemEvent(`Hook ${value.name} (error): ${String(err)}`, {
           sessionKey: mainSessionKey,
-          wakeRequested: value.wakeMode === "now",
+          wakeRequested: true,
         });
         if (value.wakeMode === "now") {
           requestHeartbeatNow({ reason: `hook:${jobId}:error` });
