@@ -100,11 +100,19 @@ function resolvePnpmStoreRolldownBin() {
  * because cmd.exe cannot use a UNC working directory and would drop repo context.
  * @returns {string | null}
  */
-function resolvePnpmCliJs() {
+function isPnpmNodeEntrypoint(filePath) {
+  const lower = filePath.toLowerCase();
+  return (
+    existsSync(filePath) &&
+    (lower.endsWith("pnpm.cjs") || lower.endsWith("pnpm.js") || lower.endsWith("pnpm.mjs"))
+  );
+}
+
+function resolvePnpmEntrypoint() {
   const fromEnv = process.env.npm_execpath || process.env.NPM_EXECPATH;
-  if (fromEnv && existsSync(fromEnv)) {
+  if (fromEnv && isPnpmNodeEntrypoint(fromEnv)) {
     const lower = fromEnv.toLowerCase();
-    if (!lower.endsWith(".cmd") && lower.includes("pnpm")) {
+    if (!lower.endsWith(".cmd")) {
       return fromEnv;
     }
   }
@@ -124,7 +132,7 @@ function resolvePnpmCliJs() {
       }
     }
   }
-  return resolvePnpmCliJsFromPath();
+  return resolvePnpmEntrypointFromPath();
 }
 
 /** Use a drive-letter cwd for `where` when the repo root is UNC (Windows). */
@@ -137,16 +145,26 @@ function whereCommandCwd() {
 }
 
 /**
- * Parse `pnpm.cjs` path from an npm-style `pnpm.cmd` wrapper, if present.
+ * Parse a Node-runnable pnpm entrypoint from a Windows `pnpm.cmd` wrapper.
  * @param {string} cmdPath
  * @returns {string | null}
  */
-function readPnpmCjsFromCmdWrapper(cmdPath) {
+function readPnpmEntrypointFromCmdWrapper(cmdPath) {
   try {
     const text = readFileSync(cmdPath, "utf8");
-    const m = text.match(/["']([^"'\r\n]+pnpm\.cjs)["']/i);
-    if (m?.[1] && existsSync(m[1])) {
-      return m[1];
+    const matches = text.matchAll(/["']([^"'\r\n]+pnpm\.(?:cjs|mjs|js))["']/gi);
+    for (const match of matches) {
+      const rawPath = match[1];
+      if (!rawPath) {
+        continue;
+      }
+      const expandedPath = rawPath.replace(/%~?dp0%?/gi, `${path.dirname(cmdPath)}\\`);
+      const candidate = path.isAbsolute(expandedPath)
+        ? path.normalize(expandedPath)
+        : path.resolve(path.dirname(cmdPath), expandedPath);
+      if (isPnpmNodeEntrypoint(candidate)) {
+        return candidate;
+      }
     }
   } catch {
     // unreadable or missing
@@ -155,12 +173,12 @@ function readPnpmCjsFromCmdWrapper(cmdPath) {
 }
 
 /**
- * Resolve `pnpm.cjs` from PATH shims (npm global `pnpm.cmd`, direct `.cjs`, etc.).
+ * Resolve a Node-runnable pnpm entrypoint from PATH shims (`pnpm.cmd`, direct `pnpm.js`, etc.).
  * Needed when `npm_execpath` is a WSL path (invisible to win32 `existsSync`) and the repo
  * does not vendor pnpm under `node_modules`.
  * @returns {string | null}
  */
-function resolvePnpmCliJsFromPath() {
+function resolvePnpmEntrypointFromPath() {
   const cwd = whereCommandCwd();
   for (const name of ["pnpm.cmd", "pnpm"]) {
     const whereResult = spawnSync("where", [name], {
@@ -177,15 +195,15 @@ function resolvePnpmCliJsFromPath() {
       .filter((line) => line.length > 0);
     for (const line of lines) {
       const lower = line.toLowerCase();
-      if (lower.endsWith("pnpm.cjs") && existsSync(line)) {
+      if (isPnpmNodeEntrypoint(line)) {
         return line;
       }
       if (lower.endsWith(".cmd")) {
         const npmLayout = path.join(path.dirname(line), "node_modules", "pnpm", "bin", "pnpm.cjs");
-        if (existsSync(npmLayout)) {
+        if (isPnpmNodeEntrypoint(npmLayout)) {
           return npmLayout;
         }
-        const fromWrapper = readPnpmCjsFromCmdWrapper(line);
+        const fromWrapper = readPnpmEntrypointFromCmdWrapper(line);
         if (fromWrapper) {
           return fromWrapper;
         }
@@ -271,15 +289,15 @@ function runCommand(command, args, options) {
     const cwd = options?.spawnCwd !== undefined ? options.spawnCwd : resolveCommandCwd(useShell);
 
     if (command === "pnpm" && process.platform === "win32" && isWindowsUncPath(cwd)) {
-      const pnpmCli = resolvePnpmCliJs();
-      const pnpmExe = pnpmCli ? null : resolvePnpmExeFromPath();
-      if (!pnpmCli && !pnpmExe) {
+      const pnpmEntrypoint = resolvePnpmEntrypoint();
+      const pnpmExe = pnpmEntrypoint ? null : resolvePnpmExeFromPath();
+      if (!pnpmEntrypoint && !pnpmExe) {
         throw createCommandError("OPENCLAW_COMMAND_NOT_FOUND", command, args, {
           message: `Cannot run pnpm with UNC working directory (${cwd}). cmd.exe cannot keep a UNC cwd; ensure pnpm is on PATH (pnpm.cmd / pnpm.exe), install deps for a local pnpm.cjs, or use a mapped drive letter.`,
         });
       }
-      const uncResult = pnpmCli
-        ? spawnSync(process.execPath, [pnpmCli, ...args], {
+      const uncResult = pnpmEntrypoint
+        ? spawnSync(process.execPath, [pnpmEntrypoint, ...args], {
             cwd,
             stdio: "inherit",
             shell: false,
@@ -289,7 +307,7 @@ function runCommand(command, args, options) {
             stdio: "inherit",
             shell: false,
           });
-      const candidateLabel = pnpmCli ?? pnpmExe;
+      const candidateLabel = pnpmEntrypoint ?? pnpmExe;
       if (uncResult.error) {
         throw uncResult.error;
       }
