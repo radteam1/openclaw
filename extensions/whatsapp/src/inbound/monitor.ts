@@ -27,6 +27,15 @@ import { DisconnectReason, isJidGroup, saveMediaBuffer } from "./runtime-api.js"
 import { createWebSendApi } from "./send-api.js";
 import type { WebInboundMessage, WebListenerCloseReason } from "./types.js";
 
+export type HealthProbeState = {
+  lastProbeAt: number | null;
+  ok: boolean;
+  error?: string;
+};
+
+const HEALTH_PROBE_INTERVAL_MS = 60_000;
+const HEALTH_PROBE_TIMEOUT_MS = 10_000;
+
 const LOGGED_OUT_STATUS = DisconnectReason?.loggedOut ?? 401;
 
 function isGroupJid(jid: string): boolean {
@@ -533,6 +542,77 @@ export async function monitorWebInbox(options: {
     handleConnectionUpdate as unknown as (...args: unknown[]) => void,
   );
 
+  // Application-level health probe: periodically call fetchStatus(selfJid)
+  // to verify the WA server is responding, not just that the socket is alive.
+  const healthProbeState: HealthProbeState = { lastProbeAt: null, ok: true };
+  const selfJid = self.jid ?? sock.user?.id ?? null;
+  let healthProbeInterval: ReturnType<typeof setInterval> | null = null;
+  let probeClosed = false;
+  let activeProbeTimeout: ReturnType<typeof setTimeout> | null = null;
+  let probeInFlight = false;
+
+  if (selfJid && typeof sock.fetchStatus === "function") {
+    const doProbe = async () => {
+      if (probeClosed || probeInFlight) {
+        return;
+      }
+      probeInFlight = true;
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+      let timedOut = false;
+      let fetchPromise: Promise<unknown> | null = null;
+      try {
+        fetchPromise = sock.fetchStatus(selfJid);
+        const timeout = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            reject(new Error("probe timeout"));
+          }, HEALTH_PROBE_TIMEOUT_MS);
+          activeProbeTimeout = timeoutHandle;
+        });
+        await Promise.race([fetchPromise, timeout]);
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          activeProbeTimeout = null;
+        }
+        if (probeClosed) {
+          return;
+        }
+        healthProbeState.lastProbeAt = Date.now();
+        healthProbeState.ok = true;
+        healthProbeState.error = undefined;
+        if (shouldLogVerbose()) {
+          logVerbose("WA health probe: ok");
+        }
+      } catch (err) {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          activeProbeTimeout = null;
+        }
+        if (probeClosed) {
+          return;
+        }
+        healthProbeState.lastProbeAt = Date.now();
+        healthProbeState.ok = false;
+        healthProbeState.error = String(err);
+        inboundLogger.warn({ error: String(err) }, "WA health probe failed");
+      } finally {
+        if (timedOut && fetchPromise) {
+          // fetchStatus is still pending — keep probeInFlight true to prevent
+          // accumulation of hung promises. Release only when it settles.
+          void fetchPromise
+            .catch(() => {})
+            .finally(() => {
+              probeInFlight = false;
+            });
+        } else {
+          probeInFlight = false;
+        }
+      }
+    };
+    void doProbe();
+    healthProbeInterval = setInterval(() => void doProbe(), HEALTH_PROBE_INTERVAL_MS);
+  }
+
   void (async () => {
     try {
       const groups = await sock.groupFetchAllParticipating();
@@ -558,6 +638,15 @@ export async function monitorWebInbox(options: {
   return {
     close: async () => {
       try {
+        if (healthProbeInterval) {
+          clearInterval(healthProbeInterval);
+          healthProbeInterval = null;
+        }
+        probeClosed = true;
+        if (activeProbeTimeout) {
+          clearTimeout(activeProbeTimeout);
+          activeProbeTimeout = null;
+        }
         detachMessagesUpsert();
         detachConnectionUpdate();
         closeInboundMonitorSocket(sock);
@@ -569,6 +658,7 @@ export async function monitorWebInbox(options: {
     signalClose: (reason?: WebListenerCloseReason) => {
       resolveClose(reason ?? { status: undefined, isLoggedOut: false, error: "closed" });
     },
+    getHealthProbeState: (): HealthProbeState => ({ ...healthProbeState }),
     // IPC surface (sendMessage/sendPoll/sendReaction/sendComposingTo)
     ...sendApi,
   } as const;
