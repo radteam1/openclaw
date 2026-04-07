@@ -1,10 +1,12 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { ImageContent } from "@mariozechner/pi-ai";
 import { formatErrorMessage } from "../../../infra/errors.js";
 import { assertNoWindowsNetworkPath, safeFileURLToPath } from "../../../infra/local-file-access.js";
+import { detectMime } from "../../../media/mime.js";
 import type { PromptImageOrderEntry } from "../../../media/prompt-image-order.js";
-import { resolveMediaBufferPath, getMediaDir } from "../../../media/store.js";
-import { loadWebMedia } from "../../../media/web-media.js";
+import { resolveMediaBufferPath } from "../../../media/store.js";
+import { loadWebMedia, optimizeImageToJpeg } from "../../../media/web-media.js";
 import { resolveUserPath } from "../../../utils.js";
 import type { ImageSanitizationLimits } from "../../image-sanitization.js";
 import {
@@ -66,7 +68,18 @@ const PATH_REGEX_SOURCE =
  */
 // eslint-disable-next-line no-control-regex
 const MEDIA_URI_REGEX = /\bmedia:\/\/inbound\/([^\]\s/\\\x00]+)/;
-
+const MEDIA_EXT_TO_MIME: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
+  ".bmp": "image/bmp",
+  ".tiff": "image/tiff",
+  ".tif": "image/tiff",
+};
 /**
  * Result of detecting an image reference in text.
  */
@@ -361,23 +374,50 @@ export async function loadImageFromRef(
     }
     const mediaId = uriMatch[1];
     try {
-      // resolveMediaBufferPath accepts the media ID (with optional extension
-      // and original-filename prefix) and returns the absolute path of the
-      // persisted file. It applies its own guards against path traversal,
-      // symlinks, and null bytes.
       const physicalPath = await resolveMediaBufferPath(mediaId, "inbound");
-      const media = await loadWebMedia(physicalPath, {
-        maxBytes: options?.maxBytes,
-        localRoots: [getMediaDir()],
-      });
-      if (media.kind !== "image") {
+      const buffer = await fs.readFile(physicalPath);
+
+      const ext = path.extname(physicalPath).toLowerCase();
+      let mimeType = MEDIA_EXT_TO_MIME[ext];
+
+      const detected = await detectMime({ buffer, filePath: physicalPath });
+      if (detected?.startsWith("image/")) {
+        mimeType = detected;
+      }
+
+      if (!mimeType) {
         log.debug(`Native image: media store entry is not an image: ${mediaId}`);
         return null;
       }
-      const mimeType = media.contentType ?? "image/jpeg";
-      const data = media.buffer.toString("base64");
+
+      const cap = options?.maxBytes ?? 5 * 1024 * 1024;
+      let finalBuffer: Buffer = buffer;
+      let finalMime = mimeType;
+
+      if (mimeType === "image/jpeg" || mimeType === "image/heic" || mimeType === "image/heif") {
+        try {
+          const optimized = await optimizeImageToJpeg(buffer, cap, {
+            fileName: path.basename(physicalPath),
+            contentType: mimeType,
+          });
+          finalBuffer = Buffer.from(optimized.buffer);
+          finalMime = "image/jpeg";
+        } catch (optimizeErr) {
+          log.debug(
+            `Native image: failed to optimize ${physicalPath}, falling back to original bytes. Err: ${String(optimizeErr)}`,
+          );
+        }
+      }
+
+      if (options?.maxBytes !== undefined && finalBuffer.byteLength > options.maxBytes) {
+        log.debug(
+          `Native image: media-uri file exceeds maxBytes after optimization, skipping: ${mediaId}`,
+        );
+        return null;
+      }
+
       log.debug(`Native image: loaded media-uri ${ref.resolved} -> ${physicalPath}`);
-      return { type: "image", data, mimeType };
+      return { type: "image", data: finalBuffer.toString("base64"), mimeType: finalMime };
     } catch (err) {
       log.debug(
         `Native image: failed to load media-uri ${ref.resolved}: ${formatErrorMessage(err)}`,
