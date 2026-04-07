@@ -364,6 +364,7 @@ async function execSystemctlUser(
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   const machineUser = resolveSystemctlMachineScopeUser(env);
   const sudoUser = env.SUDO_USER?.trim();
+  let machineScopeAlreadyTried = false;
 
   // Under sudo, prefer the invoking non-root user's scope directly via machine scope.
   // If machine scope fails (e.g. user session bus unreachable), fall through to direct --user.
@@ -371,6 +372,7 @@ async function execSystemctlUser(
     const machineScopeArgs = resolveSystemctlMachineUserScopeArgs(machineUser);
     if (machineScopeArgs.length > 0) {
       const machineResult = await execSystemctl([...machineScopeArgs, ...args]);
+      machineScopeAlreadyTried = true;
       if (machineResult.code === 0) {
         return machineResult;
       }
@@ -383,7 +385,7 @@ async function execSystemctlUser(
   }
 
   const detail = `${directResult.stderr} ${directResult.stdout}`.trim();
-  if (!machineUser || !shouldFallbackToMachineUserScope(detail)) {
+  if (!machineUser || machineScopeAlreadyTried || !shouldFallbackToMachineUserScope(detail)) {
     return directResult;
   }
 
