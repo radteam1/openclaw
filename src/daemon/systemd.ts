@@ -350,7 +350,13 @@ function resolveSystemctlMachineUserScopeArgs(user: string): string[] {
 }
 
 function shouldFallbackToMachineUserScope(detail: string): boolean {
-  return isSystemdUserBusUnavailableDetail(detail);
+  if (!isSystemdUserBusUnavailableDetail(detail)) {
+    return false;
+  }
+  // "Permission denied" means the bus socket exists but this process cannot connect to it.
+  // The machine-scope approach targets the same bus infrastructure and will also fail,
+  // so do not trigger the fallback in this case.
+  return !detail.toLowerCase().includes("permission denied");
 }
 
 async function execSystemctlUser(
@@ -359,12 +365,18 @@ async function execSystemctlUser(
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   const machineUser = resolveSystemctlMachineScopeUser(env);
   const sudoUser = env.SUDO_USER?.trim();
+  let machineScopeAlreadyTried = false;
 
-  // Under sudo, prefer the invoking non-root user's scope directly.
+  // Under sudo, prefer the invoking non-root user's scope directly via machine scope.
+  // If machine scope fails (e.g. user session bus unreachable), fall through to direct --user.
   if (sudoUser && sudoUser !== "root" && machineUser) {
     const machineScopeArgs = resolveSystemctlMachineUserScopeArgs(machineUser);
     if (machineScopeArgs.length > 0) {
-      return await execSystemctl([...machineScopeArgs, ...args]);
+      const machineResult = await execSystemctl([...machineScopeArgs, ...args]);
+      machineScopeAlreadyTried = true;
+      if (machineResult.code === 0) {
+        return machineResult;
+      }
     }
   }
 
@@ -374,7 +386,7 @@ async function execSystemctlUser(
   }
 
   const detail = `${directResult.stderr} ${directResult.stdout}`.trim();
-  if (!machineUser || !shouldFallbackToMachineUserScope(detail)) {
+  if (!machineUser || machineScopeAlreadyTried || !shouldFallbackToMachineUserScope(detail)) {
     return directResult;
   }
 
