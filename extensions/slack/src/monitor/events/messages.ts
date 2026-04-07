@@ -5,8 +5,57 @@ import type { SlackAppMentionEvent, SlackMessageEvent } from "../../types.js";
 import { normalizeSlackChannelType } from "../channel-type.js";
 import type { SlackMonitorContext } from "../context.js";
 import type { SlackMessageHandler } from "../message-handler.js";
+import type { SlackMessageChangedEvent, SlackMessageDeletedEvent } from "../types.js";
 import { resolveSlackMessageSubtypeHandler } from "./message-subtype-handlers.js";
 import { authorizeAndResolveSlackSystemEventContext } from "./system-event-context.js";
+
+function isSelfAuthoredSlackMessageEvent(
+  message: SlackMessageEvent,
+  botUserId: string,
+  botId: string,
+): boolean {
+  if (!botUserId && !botId) {
+    return false;
+  }
+
+  // message_deleted: identity lives under previous_message, not top-level.
+  if (message.subtype === "message_deleted") {
+    const deleted = message as SlackMessageDeletedEvent;
+    const user = deleted.previous_message?.user;
+    const msgBotId = deleted.previous_message?.bot_id;
+    return (
+      (Boolean(botUserId) && user === botUserId) ||
+      (Boolean(botId) && msgBotId === botId)
+    );
+  }
+
+  // message_changed: prefer edited.user, fall back to nested message author.
+  if (message.subtype === "message_changed") {
+    const changed = message as SlackMessageChangedEvent & {
+      message?: { edited?: { user?: string }; user?: string; bot_id?: string };
+      previous_message?: { edited?: { user?: string }; user?: string; bot_id?: string };
+    };
+    const editorUserId = changed.message?.edited?.user ?? changed.previous_message?.edited?.user;
+    if (editorUserId) {
+      return editorUserId === botUserId;
+    }
+    // Fall back to nested message author fields (not top-level message.user).
+    const user = changed.message?.user ?? changed.previous_message?.user;
+    const msgBotId = changed.message?.bot_id ?? changed.previous_message?.bot_id;
+    return (
+      (Boolean(botUserId) && user === botUserId) ||
+      (Boolean(botId) && msgBotId === botId)
+    );
+  }
+
+  // Default: check top-level user/bot_id for regular messages and other subtypes.
+  // With ignoreSelf disabled on Bolt, this is the only gate preventing message
+  // loops from the bot's own outbound messages.
+  return (
+    (Boolean(botUserId) && message.user === botUserId) ||
+    (Boolean(botId) && message.bot_id === botId)
+  );
+}
 
 export function registerSlackMessageEvents(params: {
   ctx: SlackMonitorContext;
@@ -21,6 +70,9 @@ export function registerSlackMessageEvents(params: {
       }
 
       const message = event as SlackMessageEvent;
+      if (isSelfAuthoredSlackMessageEvent(message, ctx.botUserId, ctx.botId)) {
+        return;
+      }
       const subtypeHandler = resolveSlackMessageSubtypeHandler(message);
       if (subtypeHandler) {
         const channelId = subtypeHandler.resolveChannelId(message);
@@ -64,6 +116,16 @@ export function registerSlackMessageEvents(params: {
       }
 
       const mention = event as SlackAppMentionEvent;
+
+      // With ignoreSelf disabled on Bolt, app_mention events from the bot's own
+      // messages (e.g. echoed content that @-mentions itself) must be filtered
+      // to prevent self-triggered reply loops.
+      if (
+        (ctx.botUserId && mention.user === ctx.botUserId) ||
+        (ctx.botId && (mention as unknown as { bot_id?: string }).bot_id === ctx.botId)
+      ) {
+        return;
+      }
 
       // Skip app_mention for DMs - they're already handled by message.im event
       // This prevents duplicate processing when both message and app_mention fire for DMs

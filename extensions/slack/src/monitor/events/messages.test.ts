@@ -109,12 +109,13 @@ function makeAppMentionEvent(overrides?: {
   channel?: string;
   channelType?: "channel" | "group" | "im" | "mpim";
   ts?: string;
+  user?: string;
 }) {
   return {
     type: "app_mention",
     channel: overrides?.channel ?? "C123",
     channel_type: overrides?.channelType ?? "channel",
-    user: "U1",
+    user: overrides?.user ?? "U1",
     text: "<@U_BOT> hello",
     ts: overrides?.ts ?? "123.456",
   };
@@ -194,6 +195,90 @@ describe("registerSlackMessageEvents", () => {
     expect(messageQueueMock).toHaveBeenCalledTimes(calls);
   });
 
+  it("drops bot_message events whose bot_id matches the app bot (self-filter)", async () => {
+    // With ignoreSelf disabled on Bolt, bot_message subtypes carry bot_id
+    // without a user field.  The self-filter must check bot_id to prevent
+    // message loops from the bot's own outbound messages.
+    const { handleSlackMessage } = await invokeRegisteredHandler({
+      eventName: "message",
+      overrides: { dmPolicy: "open", botId: "B_BOT" },
+      event: {
+        type: "message",
+        subtype: "bot_message",
+        channel: "D1",
+        bot_id: "B_BOT",
+        text: "bot reply",
+        ts: "200.100",
+      },
+    });
+
+    expect(handleSlackMessage).not.toHaveBeenCalled();
+    expect(messageQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("allows bot_message events from a different bot", async () => {
+    const { handleSlackMessage } = await invokeRegisteredHandler({
+      eventName: "message",
+      overrides: { dmPolicy: "open", botId: "B_BOT" },
+      event: {
+        type: "message",
+        subtype: "bot_message",
+        channel: "D1",
+        bot_id: "B_OTHER",
+        text: "external bot reply",
+        ts: "200.200",
+      },
+    });
+
+    expect(handleSlackMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops self-authored message_deleted events via previous_message identity", async () => {
+    const { handleSlackMessage } = await invokeRegisteredHandler({
+      eventName: "message",
+      overrides: { dmPolicy: "open", botUserId: "U_BOT", botId: "B_BOT" },
+      event: makeDeletedEvent({ user: "U_BOT" }),
+    });
+
+    expect(handleSlackMessage).not.toHaveBeenCalled();
+    expect(messageQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("drops self-authored message_changed events via nested bot_id when edited.user is absent", async () => {
+    const { handleSlackMessage } = await invokeRegisteredHandler({
+      eventName: "message",
+      overrides: { dmPolicy: "open", botId: "B_BOT" },
+      event: {
+        type: "message",
+        subtype: "message_changed",
+        channel: "D1",
+        message: { ts: "123.456", bot_id: "B_BOT" },
+        previous_message: { ts: "123.450" },
+        event_ts: "123.456",
+      },
+    });
+
+    expect(handleSlackMessage).not.toHaveBeenCalled();
+    expect(messageQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("drops self-authored regular messages by user ID", async () => {
+    const { handleSlackMessage } = await invokeRegisteredHandler({
+      eventName: "message",
+      overrides: { dmPolicy: "open", botUserId: "U_BOT" },
+      event: {
+        type: "message",
+        channel: "D1",
+        user: "U_BOT",
+        text: "self message",
+        ts: "200.300",
+      },
+    });
+
+    expect(handleSlackMessage).not.toHaveBeenCalled();
+    expect(messageQueueMock).not.toHaveBeenCalled();
+  });
+
   it("passes regular message events to the message handler", async () => {
     const { handleSlackMessage } = await invokeRegisteredHandler({
       eventName: "message",
@@ -260,6 +345,18 @@ describe("registerSlackMessageEvents", () => {
 
     expect(handleSlackMessage).not.toHaveBeenCalled();
     expect(messageQueueMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops self-authored app_mention events by user ID", async () => {
+    // With ignoreSelf disabled on Bolt, the bot's own messages that @-mention
+    // itself (e.g. echoed content) would be delivered as app_mention events.
+    const { handleSlackMessage } = await invokeRegisteredHandler({
+      eventName: "app_mention",
+      overrides: { dmPolicy: "open", botUserId: "U_BOT" },
+      event: makeAppMentionEvent({ channel: "C123", channelType: "channel", user: "U_BOT" }),
+    });
+
+    expect(handleSlackMessage).not.toHaveBeenCalled();
   });
 
   it("skips app_mention events for DM channel ids even with contradictory channel_type", async () => {
