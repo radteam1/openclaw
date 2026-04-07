@@ -1,104 +1,56 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-on_error() {
-  echo "A2UI bundling failed. Re-run with: pnpm canvas:a2ui:bundle" >&2
-  echo "If this persists, verify pnpm deps and try again." >&2
-}
-trap on_error ERR
-
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HASH_FILE="$ROOT_DIR/src/canvas-host/a2ui/.bundle.hash"
-OUTPUT_FILE="$ROOT_DIR/src/canvas-host/a2ui/a2ui.bundle.js"
-A2UI_RENDERER_DIR="$ROOT_DIR/vendor/a2ui/renderers/lit"
-A2UI_APP_DIR="$ROOT_DIR/apps/shared/OpenClawKit/Tools/CanvasA2UI"
+SCRIPT_PATH="$ROOT_DIR/scripts/bundle-a2ui.mjs"
 
-# Docker builds exclude vendor/apps via .dockerignore.
-# Sparse local builds can also omit these inputs intentionally.
-if [[ ! -d "$A2UI_RENDERER_DIR" || ! -d "$A2UI_APP_DIR" ]]; then
-  if [[ -f "$OUTPUT_FILE" ]]; then
-    echo "A2UI sources missing; keeping prebuilt bundle."
-    exit 0
+# True when the shell is running inside WSL (not native Git Bash / MSYS).
+is_wsl() {
+  if [[ -n "${WSL_DISTRO_NAME:-}" ]] || [[ -n "${WSL_INTEROP:-}" ]]; then
+    return 0
   fi
-  if [[ -n "${OPENCLAW_SPARSE_PROFILE:-}" || "${OPENCLAW_A2UI_SKIP_MISSING:-}" == "1" ]]; then
-    echo "A2UI sources missing; skipping bundle because OPENCLAW_A2UI_SKIP_MISSING=1 or OPENCLAW_SPARSE_PROFILE is set." >&2
-    exit 0
+  if [[ -f /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
+    return 0
   fi
-  echo "A2UI sources missing and no prebuilt bundle found at: $OUTPUT_FILE" >&2
-  exit 1
+  if [[ -r /proc/version ]] && grep -qi microsoft /proc/version 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+run_windows_node() {
+  local node_bin="$1"
+  if command -v wslpath >/dev/null 2>&1; then
+    local script_windows_path windows_path
+    script_windows_path="$(wslpath -w "$SCRIPT_PATH")"
+    if command -v cmd.exe >/dev/null 2>&1; then
+      windows_path="$(cmd.exe /c echo %PATH% | tr -d '\r')"
+      if [[ -n "$windows_path" ]]; then
+        export PATH="$windows_path"
+      fi
+    fi
+    exec "$node_bin" "$script_windows_path"
+  fi
+  if is_wsl; then
+    echo "wslpath is required to run Windows Node.js from WSL (convert script path for node.exe)." >&2
+    exit 1
+  fi
+  # Git Bash / MSYS: node.exe accepts Unix-style paths from the shell; no wslpath there.
+  exec "$node_bin" "$SCRIPT_PATH"
+}
+
+if command -v node >/dev/null 2>&1; then
+  node_path="$(command -v node)"
+  if [[ "$node_path" == *.exe ]]; then
+    run_windows_node "$node_path"
+  fi
+  exec "$node_path" "$SCRIPT_PATH"
 fi
 
-INPUT_PATHS=(
-  "$ROOT_DIR/package.json"
-  "$ROOT_DIR/pnpm-lock.yaml"
-  "$A2UI_RENDERER_DIR"
-  "$A2UI_APP_DIR"
-)
-
-compute_hash() {
-  ROOT_DIR="$ROOT_DIR" node --input-type=module --eval '
-import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
-import path from "node:path";
-
-const rootDir = process.env.ROOT_DIR ?? process.cwd();
-const inputs = process.argv.slice(1);
-const files = [];
-
-async function walk(entryPath) {
-  const st = await fs.stat(entryPath);
-  if (st.isDirectory()) {
-    const entries = await fs.readdir(entryPath);
-    for (const entry of entries) {
-      await walk(path.join(entryPath, entry));
-    }
-    return;
-  }
-  files.push(entryPath);
-}
-
-for (const input of inputs) {
-  await walk(input);
-}
-
-function normalize(p) {
-  return p.split(path.sep).join("/");
-}
-
-files.sort((a, b) => normalize(a).localeCompare(normalize(b)));
-
-const hash = createHash("sha256");
-for (const filePath of files) {
-  const rel = normalize(path.relative(rootDir, filePath));
-  hash.update(rel);
-  hash.update("\0");
-  hash.update(await fs.readFile(filePath));
-  hash.update("\0");
-}
-
-process.stdout.write(hash.digest("hex"));
-' "${INPUT_PATHS[@]}"
-}
-
-current_hash="$(compute_hash)"
-if [[ -f "$HASH_FILE" ]]; then
-  previous_hash="$(cat "$HASH_FILE")"
-  if [[ "$previous_hash" == "$current_hash" && -f "$OUTPUT_FILE" ]]; then
-    echo "A2UI bundle up to date; skipping."
-    exit 0
-  fi
+if command -v node.exe >/dev/null 2>&1; then
+  run_windows_node "$(command -v node.exe)"
 fi
 
-pnpm -s exec tsc -p "$A2UI_RENDERER_DIR/tsconfig.json"
-if command -v rolldown >/dev/null 2>&1 && rolldown --version >/dev/null 2>&1; then
-  rolldown -c "$A2UI_APP_DIR/rolldown.config.mjs"
-elif [[ -f "$ROOT_DIR/node_modules/.pnpm/node_modules/rolldown/bin/cli.mjs" ]]; then
-  node "$ROOT_DIR/node_modules/.pnpm/node_modules/rolldown/bin/cli.mjs" -c "$A2UI_APP_DIR/rolldown.config.mjs"
-elif [[ -f "$ROOT_DIR/node_modules/.pnpm/rolldown@1.0.0-rc.9/node_modules/rolldown/bin/cli.mjs" ]]; then
-  node "$ROOT_DIR/node_modules/.pnpm/rolldown@1.0.0-rc.9/node_modules/rolldown/bin/cli.mjs" \
-    -c "$A2UI_APP_DIR/rolldown.config.mjs"
-else
-  pnpm -s dlx rolldown -c "$A2UI_APP_DIR/rolldown.config.mjs"
-fi
+echo "Node.js not found in PATH. Install Node 22+ to run A2UI bundling." >&2
+exit 1
 
-echo "$current_hash" > "$HASH_FILE"
