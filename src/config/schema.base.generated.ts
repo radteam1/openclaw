@@ -22056,6 +22056,14 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
             description:
               "Enable or disable plugin/extension loading globally during startup and config reload (default: true). Keep enabled only when extension capabilities are required by your deployment.",
           },
+          hookTimeoutMs: {
+            type: "integer",
+            minimum: 0,
+            maximum: 2147483647,
+            title: "Plugin Hook Timeout (ms)",
+            description:
+              "Maximum execution time in milliseconds for each async plugin hook handler (default: 30000). If a handler exceeds this limit it is skipped with a warning and the run proceeds. Set to 0 to disable the timeout.",
+          },
           allow: {
             type: "array",
             items: {
@@ -26334,6 +26342,11 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
       label: "Enable Plugins",
       help: "Enable or disable plugin/extension loading globally during startup and config reload (default: true). Keep enabled only when extension capabilities are required by your deployment.",
       tags: ["advanced"],
+    },
+    "plugins.hookTimeoutMs": {
+      label: "Plugin Hook Timeout (ms)",
+      help: "Maximum execution time in milliseconds for each async plugin hook handler (default: 30000). If a handler exceeds this limit it is skipped with a warning and the run proceeds. Set to 0 to disable the timeout.",
+      tags: ["performance"],
     },
     "plugins.allow": {
       label: "Plugin Allowlist",
