@@ -491,15 +491,25 @@ export async function dispatchReplyFromConfig(params: {
 
   // Bridge to internal hooks (HOOK.md discovery system) - refs #8807
   if (sessionKey) {
-    fireAndForgetHook(
-      triggerInternalHook(
-        createInternalHookEvent("message", "received", sessionKey, {
-          ...toInternalMessageReceivedContext(hookContext),
-          timestamp,
-        }),
-      ),
-      "dispatch-from-config: message_received internal hook failed",
-    );
+    const internalHookEvent = createInternalHookEvent("message", "received", sessionKey, {
+      ...toInternalMessageReceivedContext(hookContext),
+      timestamp,
+    });
+    try {
+      await triggerInternalHook(internalHookEvent);
+      for (const message of internalHookEvent.messages) {
+        const trimmedMessage = typeof message === "string" ? message.trim() : "";
+        if (!trimmedMessage) {
+          continue;
+        }
+        // Preserve intentional hook formatting; trim only guards blank notices.
+        await sendBindingNotice({ text: message }, "additive");
+      }
+    } catch (err) {
+      logVerbose(
+        `dispatch-from-config: message_received internal hook failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   markProcessing();
