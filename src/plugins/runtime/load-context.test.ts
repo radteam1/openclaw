@@ -1,24 +1,29 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const loadConfigMock = vi.fn();
-const applyPluginAutoEnableMock = vi.fn();
-const resolveAgentWorkspaceDirMock = vi.fn(() => "/resolved-workspace");
-const resolveDefaultAgentIdMock = vi.fn(() => "default");
+const loadConfigMock = vi.fn<typeof import("../../config/config.js").loadConfig>();
+const applyPluginAutoEnableMock =
+  vi.fn<typeof import("../../config/plugin-auto-enable.js").applyPluginAutoEnable>();
+const resolveAgentWorkspaceDirMock = vi.fn<
+  typeof import("../../agents/agent-scope.js").resolveAgentWorkspaceDir
+>(() => "/resolved-workspace");
+const resolveDefaultAgentIdMock = vi.fn<
+  typeof import("../../agents/agent-scope.js").resolveDefaultAgentId
+>(() => "default");
 
 let resolvePluginRuntimeLoadContext: typeof import("./load-context.js").resolvePluginRuntimeLoadContext;
 let buildPluginRuntimeLoadOptions: typeof import("./load-context.js").buildPluginRuntimeLoadOptions;
 
 vi.mock("../../config/config.js", () => ({
-  loadConfig: () => loadConfigMock(),
+  loadConfig: loadConfigMock,
 }));
 
 vi.mock("../../config/plugin-auto-enable.js", () => ({
-  applyPluginAutoEnable: (...args: unknown[]) => applyPluginAutoEnableMock(...args),
+  applyPluginAutoEnable: applyPluginAutoEnableMock,
 }));
 
 vi.mock("../../agents/agent-scope.js", () => ({
-  resolveAgentWorkspaceDir: (...args: unknown[]) => resolveAgentWorkspaceDirMock(...args),
-  resolveDefaultAgentId: (...args: unknown[]) => resolveDefaultAgentIdMock(...args),
+  resolveAgentWorkspaceDir: resolveAgentWorkspaceDirMock,
+  resolveDefaultAgentId: resolveDefaultAgentIdMock,
 }));
 
 describe("resolvePluginRuntimeLoadContext", () => {
@@ -34,8 +39,8 @@ describe("resolvePluginRuntimeLoadContext", () => {
     resolveDefaultAgentIdMock.mockClear();
 
     loadConfigMock.mockReturnValue({ plugins: {} });
-    applyPluginAutoEnableMock.mockImplementation((params: { config: unknown }) => ({
-      config: params.config,
+    applyPluginAutoEnableMock.mockImplementation((params) => ({
+      config: params.config ?? {},
       changes: [],
       autoEnabledReasons: {},
     }));
