@@ -546,4 +546,59 @@ describe("web search runtime", () => {
       result: { query: "test", provider: "primary" },
     });
   });
+
+  it("skips typo'd fallback ids that resolve to different provider", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async () => {
+            throw new FailoverError("rate limited", {
+              reason: "rate_limit",
+              provider: "primary",
+              status: 429,
+            });
+          },
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    // "typo" doesn't resolve to any provider, should be skipped and fall through to "fallback"
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["typo", "fallback"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).resolves.toEqual({
+      provider: "fallback",
+      result: { query: "test", provider: "fallback" },
+    });
+  });
 });

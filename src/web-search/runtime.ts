@@ -241,13 +241,14 @@ export async function runWebSearch(
   let lastError: unknown;
 
   for (const providerId of allProviderIds) {
+    const normalizedProviderId = providerId.trim().toLowerCase();
     const resolved = resolveWebSearchDefinition({
       ...params,
-      providerId,
+      providerId: normalizedProviderId,
       preferRuntimeProviders: params.preferRuntimeProviders ?? true,
     });
     // Skip if provider didn't resolve to the requested ID (resolveFallbackProviderId may substitute)
-    if (!resolved || resolved.provider.id !== providerId) {
+    if (!resolved || resolved.provider.id !== normalizedProviderId) {
       continue;
     }
 
