@@ -420,7 +420,7 @@ async function loadReferenceImages(params: {
     );
 
     const media = isDataUrl
-      ? decodeDataUrl(resolvedImage)
+      ? decodeDataUrl(resolvedImage, { maxBytes: params.maxBytes })
       : params.sandboxConfig
         ? await loadWebMedia(resolvedPath ?? resolvedImage, {
             maxBytes: params.maxBytes,
@@ -574,6 +574,10 @@ export function createImageGenerateTool(options?: {
       const count = resolveRequestedCount(params);
       const loadedReferenceImages = await loadReferenceImages({
         imageInputs,
+        maxBytes:
+          typeof effectiveCfg?.agents?.defaults?.mediaMaxMb === "number"
+            ? Math.floor(effectiveCfg.agents.defaults.mediaMaxMb * 1024 * 1024)
+            : undefined,
         workspaceDir: options?.workspaceDir,
         sandboxConfig,
       });
