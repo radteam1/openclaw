@@ -243,6 +243,10 @@ export async function resolveChannelIdForBinding(params: {
   if (explicit) {
     return explicit;
   }
+  const lookupId = normalizeDiscordBindingChannelRef(params.threadId);
+  if (!lookupId) {
+    return null;
+  }
   try {
     const rest = createDiscordRestClient(
       {
@@ -251,7 +255,6 @@ export async function resolveChannelIdForBinding(params: {
       },
       params.cfg,
     ).rest;
-    const lookupId = normalizeDiscordBindingChannelRef(params.threadId);
     const channel = (await rest.get(Routes.channel(lookupId))) as {
       id?: string;
       type?: number;
@@ -273,7 +276,6 @@ export async function resolveChannelIdForBinding(params: {
     }
     return channelId || null;
   } catch (err) {
-    const lookupId = normalizeDiscordBindingChannelRef(params.threadId);
     logVerbose(
       `discord thread binding channel resolve failed for ${lookupId}: ${summarizeDiscordError(err)}`,
     );
