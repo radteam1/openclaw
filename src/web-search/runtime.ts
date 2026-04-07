@@ -202,12 +202,17 @@ export async function runWebSearch(
 ): Promise<{ provider: string; result: Record<string, unknown> }> {
   const search = resolveSearchConfig(params.config);
 
-  // Auto-detect the primary provider to seed the fallback chain
-  const primaryResolved = resolveWebSearchDefinition({
-    ...params,
-    preferRuntimeProviders: true,
-  });
-  const primaryProviderId = primaryResolved?.provider.id ?? "";
+  // Determine primary provider: use explicit providerId or auto-detect
+  let primaryProviderId: string;
+  if (params.providerId) {
+    primaryProviderId = params.providerId;
+  } else {
+    const primaryResolved = resolveWebSearchDefinition({
+      ...params,
+      preferRuntimeProviders: true,
+    });
+    primaryProviderId = primaryResolved?.provider.id ?? "";
+  }
 
   const configuredFallbacks: string[] =
     search && "fallbacks" in search && Array.isArray(search.fallbacks)
