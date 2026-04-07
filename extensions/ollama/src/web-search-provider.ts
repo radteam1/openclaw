@@ -23,6 +23,7 @@ import {
   fetchOllamaModels,
   resolveOllamaApiBase,
 } from "./provider-models.js";
+import { readProviderBaseUrl } from "./provider-base-url.js";
 import { checkOllamaCloudAuth } from "./setup.js";
 
 const OLLAMA_WEB_SEARCH_SCHEMA = Type.Object(
@@ -63,8 +64,8 @@ function resolveOllamaWebSearchApiKey(config?: OpenClawConfig): string | undefin
 }
 
 function resolveOllamaWebSearchBaseUrl(config?: OpenClawConfig): string {
-  const configuredBaseUrl = config?.models?.providers?.ollama?.baseUrl;
-  if (typeof configuredBaseUrl === "string" && configuredBaseUrl.trim()) {
+  const configuredBaseUrl = readProviderBaseUrl(config?.models?.providers?.ollama);
+  if (configuredBaseUrl) {
     return resolveOllamaApiBase(configuredBaseUrl);
   }
   return OLLAMA_DEFAULT_BASE_URL;
