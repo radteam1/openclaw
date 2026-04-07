@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
 import type { CliSessionBinding, SessionEntry } from "../config/sessions.js";
+import { normalizeOptionalString } from "../shared/string-coerce.js";
 import { normalizeProviderId } from "./model-selection.js";
 
 const CLAUDE_CLI_BACKEND_ID = "claude-cli";
 
 function trimOptional(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
+  return normalizeOptionalString(value);
 }
 
 export function hashCliSessionText(value: string | undefined): string | undefined {
@@ -31,16 +31,18 @@ export function getCliSessionBinding(
     return {
       sessionId: bindingSessionId,
       authProfileId: trimOptional(fromBindings?.authProfileId),
+      authEpoch: trimOptional(fromBindings?.authEpoch),
       extraSystemPromptHash: trimOptional(fromBindings?.extraSystemPromptHash),
       mcpConfigHash: trimOptional(fromBindings?.mcpConfigHash),
     };
   }
   const fromMap = entry.cliSessionIds?.[normalized];
-  if (fromMap?.trim()) {
-    return { sessionId: fromMap.trim() };
+  const normalizedFromMap = normalizeOptionalString(fromMap);
+  if (normalizedFromMap) {
+    return { sessionId: normalizedFromMap };
   }
   if (normalized === CLAUDE_CLI_BACKEND_ID) {
-    const legacy = entry.claudeCliSessionId?.trim();
+    const legacy = normalizeOptionalString(entry.claudeCliSessionId);
     if (legacy) {
       return { sessionId: legacy };
     }
@@ -76,6 +78,7 @@ export function setCliSessionBinding(
       ...(trimOptional(binding.authProfileId)
         ? { authProfileId: trimOptional(binding.authProfileId) }
         : {}),
+      ...(trimOptional(binding.authEpoch) ? { authEpoch: trimOptional(binding.authEpoch) } : {}),
       ...(trimOptional(binding.extraSystemPromptHash)
         ? { extraSystemPromptHash: trimOptional(binding.extraSystemPromptHash) }
         : {}),
@@ -116,20 +119,29 @@ export function clearAllCliSessions(entry: SessionEntry): void {
 export function resolveCliSessionReuse(params: {
   binding?: CliSessionBinding;
   authProfileId?: string;
+  authEpoch?: string;
   extraSystemPromptHash?: string;
   mcpConfigHash?: string;
-}): { sessionId?: string; invalidatedReason?: "auth-profile" | "system-prompt" | "mcp" } {
+}): {
+  sessionId?: string;
+  invalidatedReason?: "auth-profile" | "auth-epoch" | "system-prompt" | "mcp";
+} {
   const binding = params.binding;
   const sessionId = trimOptional(binding?.sessionId);
   if (!sessionId) {
     return {};
   }
   const currentAuthProfileId = trimOptional(params.authProfileId);
+  const currentAuthEpoch = trimOptional(params.authEpoch);
   const currentExtraSystemPromptHash = trimOptional(params.extraSystemPromptHash);
   const currentMcpConfigHash = trimOptional(params.mcpConfigHash);
   const storedAuthProfileId = trimOptional(binding?.authProfileId);
   if (storedAuthProfileId !== currentAuthProfileId) {
     return { invalidatedReason: "auth-profile" };
+  }
+  const storedAuthEpoch = trimOptional(binding?.authEpoch);
+  if (storedAuthEpoch !== currentAuthEpoch) {
+    return { invalidatedReason: "auth-epoch" };
   }
   const storedExtraSystemPromptHash = trimOptional(binding?.extraSystemPromptHash);
   if (storedExtraSystemPromptHash !== currentExtraSystemPromptHash) {
