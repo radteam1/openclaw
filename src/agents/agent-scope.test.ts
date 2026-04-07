@@ -62,9 +62,31 @@ describe("resolveAgentConfig", () => {
       model: "anthropic/claude-sonnet-4-6",
       identity: undefined,
       groupChat: undefined,
+      tts: undefined,
       subagents: undefined,
       sandbox: undefined,
       tools: undefined,
+    });
+  });
+
+  it("returns per-agent tts overrides", () => {
+    const cfg: OpenClawConfig = {
+      agents: {
+        list: [
+          {
+            id: "main",
+            tts: {
+              provider: "openai",
+              openai: { voice: "ash" },
+            },
+          },
+        ],
+      },
+    };
+
+    expect(resolveAgentConfig(cfg, "main")?.tts).toEqual({
+      provider: "openai",
+      openai: { voice: "ash" },
     });
   });
 

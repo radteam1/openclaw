@@ -45,6 +45,7 @@ export type AcpDispatchDeliveryCoordinator = {
 
 export function createAcpDispatchDeliveryCoordinator(params: {
   cfg: OpenClawConfig;
+  agentId?: string;
   ctx: FinalizedMsgContext;
   dispatcher: ReplyDispatcher;
   inboundAudio: boolean;
@@ -135,6 +136,7 @@ export function createAcpDispatchDeliveryCoordinator(params: {
     const ttsPayload = await maybeApplyTtsToPayload({
       payload,
       cfg: params.cfg,
+      agentId: params.agentId,
       channel: params.ttsChannel,
       kind,
       inboundAudio: params.inboundAudio,

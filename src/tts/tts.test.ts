@@ -651,6 +651,47 @@ describe("tts", () => {
       expect(config.provider).toBe("microsoft");
       expect(getTtsProvider(config, "/tmp/tts-prefs-normalized.json")).toBe("microsoft");
     });
+
+    it("deep-merges per-agent overrides with global tts config", () => {
+      const config = resolveTtsConfig(
+        {
+          agents: {
+            list: [
+              {
+                id: "voicey",
+                tts: {
+                  provider: "openai",
+                  openai: {
+                    voice: "ash",
+                  },
+                },
+              },
+            ],
+          },
+          messages: {
+            tts: {
+              auto: "always",
+              mode: "all",
+              provider: "elevenlabs",
+              openai: {
+                model: "gpt-4o-mini-tts",
+              },
+              elevenlabs: {
+                voiceId: "pMsXgVXv3BLzUgSXRplE",
+              },
+            },
+          },
+        },
+        "voicey",
+      );
+
+      expect(config.auto).toBe("always");
+      expect(config.mode).toBe("all");
+      expect(config.provider).toBe("openai");
+      expect(config.openai.model).toBe("gpt-4o-mini-tts");
+      expect(config.openai.voice).toBe("ash");
+      expect(config.elevenlabs.voiceId).toBe("pMsXgVXv3BLzUgSXRplE");
+    });
   });
 
   describe("resolveTtsConfig – openai.baseUrl", () => {

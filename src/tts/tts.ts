@@ -36,6 +36,7 @@ import {
   normalizeSpeechProviderId,
 } from "./provider-registry.js";
 import type { SpeechVoiceOption } from "./provider-types.js";
+import { normalizeTtsAutoMode, resolveRawTtsConfig } from "./tts-config.js";
 import {
   DEFAULT_OPENAI_BASE_URL,
   isValidOpenAIModel,
@@ -85,8 +86,6 @@ const DEFAULT_OUTPUT = {
   extension: ".mp3",
   voiceCompatible: false,
 };
-
-const TTS_AUTO_MODES = new Set<TtsAutoMode>(["off", "always", "inbound", "tagged"]);
 
 export type ResolvedTtsConfig = {
   auto: TtsAutoMode;
@@ -232,17 +231,6 @@ type TtsStatusEntry = {
 
 let lastTtsAttempt: TtsStatusEntry | undefined;
 
-export function normalizeTtsAutoMode(value: unknown): TtsAutoMode | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (TTS_AUTO_MODES.has(normalized as TtsAutoMode)) {
-    return normalized as TtsAutoMode;
-  }
-  return undefined;
-}
-
 function resolveModelOverridePolicy(
   overrides: TtsModelOverrideConfig | undefined,
 ): ResolvedTtsModelOverrides {
@@ -273,8 +261,8 @@ function resolveModelOverridePolicy(
   };
 }
 
-export function resolveTtsConfig(cfg: OpenClawConfig): ResolvedTtsConfig {
-  const raw: TtsConfig = cfg.messages?.tts ?? {};
+export function resolveTtsConfig(cfg: OpenClawConfig, agentId?: string): ResolvedTtsConfig {
+  const raw: TtsConfig = resolveRawTtsConfig(cfg, agentId);
   const providerSource = raw.provider ? "config" : "default";
   const rawMicrosoft = { ...raw.edge, ...raw.microsoft };
   const edgeOutputFormat = rawMicrosoft.outputFormat?.trim();
@@ -383,8 +371,11 @@ export function resolveTtsAutoMode(params: {
   return params.config.auto;
 }
 
-export function buildTtsSystemPromptHint(cfg: OpenClawConfig): string | undefined {
-  const config = resolveTtsConfig(cfg);
+export function buildTtsSystemPromptHint(
+  cfg: OpenClawConfig,
+  agentId?: string,
+): string | undefined {
+  const config = resolveTtsConfig(cfg, agentId);
   const prefsPath = resolveTtsPrefsPath(config);
   const autoMode = resolveTtsAutoMode({ config, prefsPath });
   if (autoMode === "off") {
@@ -618,6 +609,7 @@ function resolveReadySpeechProvider(params: {
 function resolveTtsRequestSetup(params: {
   text: string;
   cfg: OpenClawConfig;
+  agentId?: string;
   prefsPath?: string;
   providerOverride?: TtsProvider;
   disableFallback?: boolean;
@@ -629,7 +621,7 @@ function resolveTtsRequestSetup(params: {
   | {
       error: string;
     } {
-  const config = resolveTtsConfig(params.cfg);
+  const config = resolveTtsConfig(params.cfg, params.agentId);
   const prefsPath = params.prefsPath ?? resolveTtsPrefsPath(config);
   if (params.text.length > config.maxTextLength) {
     return {
@@ -648,6 +640,7 @@ function resolveTtsRequestSetup(params: {
 export async function textToSpeech(params: {
   text: string;
   cfg: OpenClawConfig;
+  agentId?: string;
   prefsPath?: string;
   channel?: string;
   overrides?: TtsDirectiveOverrides;
@@ -678,6 +671,7 @@ export async function textToSpeech(params: {
 export async function synthesizeSpeech(params: {
   text: string;
   cfg: OpenClawConfig;
+  agentId?: string;
   prefsPath?: string;
   channel?: string;
   overrides?: TtsDirectiveOverrides;
@@ -686,6 +680,7 @@ export async function synthesizeSpeech(params: {
   const setup = resolveTtsRequestSetup({
     text: params.text,
     cfg: params.cfg,
+    agentId: params.agentId,
     prefsPath: params.prefsPath,
     providerOverride: params.overrides?.provider,
     disableFallback: params.disableFallback,
@@ -739,11 +734,13 @@ export async function synthesizeSpeech(params: {
 export async function textToSpeechTelephony(params: {
   text: string;
   cfg: OpenClawConfig;
+  agentId?: string;
   prefsPath?: string;
 }): Promise<TtsTelephonyResult> {
   const setup = resolveTtsRequestSetup({
     text: params.text,
     cfg: params.cfg,
+    agentId: params.agentId,
     prefsPath: params.prefsPath,
   });
   if ("error" in setup) {
@@ -822,6 +819,7 @@ export async function listSpeechVoices(params: {
 export async function maybeApplyTtsToPayload(params: {
   payload: ReplyPayload;
   cfg: OpenClawConfig;
+  agentId?: string;
   channel?: string;
   kind?: "tool" | "block" | "final";
   inboundAudio?: boolean;
@@ -831,7 +829,7 @@ export async function maybeApplyTtsToPayload(params: {
   if (params.payload.isCompactionNotice) {
     return params.payload;
   }
-  const config = resolveTtsConfig(params.cfg);
+  const config = resolveTtsConfig(params.cfg, params.agentId);
   const prefsPath = resolveTtsPrefsPath(config);
   const autoMode = resolveTtsAutoMode({
     config,
@@ -931,6 +929,7 @@ export async function maybeApplyTtsToPayload(params: {
   const result = await textToSpeech({
     text: textForAudio,
     cfg: params.cfg,
+    agentId: params.agentId,
     prefsPath,
     channel: params.channel,
     overrides: directives.overrides,
