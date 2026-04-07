@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { OpenClawConfig } from "../../../src/config/types.js";
 import { resolveSecretRefValues } from "../../../src/secrets/resolve.js";
 import {
   applyResolvedAssignments,
@@ -8,7 +9,7 @@ import { collectRuntimeConfigAssignments } from "./secret-contract.js";
 
 describe("googlechat secret contract", () => {
   it("resolves account serviceAccount SecretRefs for enabled accounts", async () => {
-    const sourceConfig = {
+    const sourceConfig: OpenClawConfig = {
       channels: {
         googlechat: {
           enabled: true,
@@ -24,7 +25,7 @@ describe("googlechat secret contract", () => {
           },
         },
       },
-    };
+    } as unknown as OpenClawConfig;
     const resolvedConfig = structuredClone(sourceConfig);
     const context = createResolverContext({
       sourceConfig,
@@ -52,7 +53,7 @@ describe("googlechat secret contract", () => {
       resolved,
     });
 
-    expect(resolvedConfig.channels.googlechat.accounts.work.serviceAccount).toBe(
+    expect((resolvedConfig.channels?.googlechat?.accounts?.work as any).serviceAccount).toBe(
       '{"client_email":"bot@example.com"}',
     );
     expect(context.warnings).toEqual([]);
