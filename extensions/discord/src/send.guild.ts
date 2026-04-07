@@ -79,22 +79,51 @@ export async function listScheduledEventsDiscord(
   return (await rest.get(Routes.guildScheduledEvents(guildId))) as APIGuildScheduledEvent[];
 }
 
-const ALLOWED_EVENT_COVER_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif"]);
+const ALLOWED_EVENT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/gif"];
 
-// Loads an image from a URL or path and returns a data URI suitable for the Discord API.
+function validateEventImageType(contentType: string | undefined): asserts contentType is string {
+  if (!contentType || !ALLOWED_EVENT_IMAGE_TYPES.includes(contentType)) {
+    throw new Error("Discord event cover images must be PNG, JPG, or GIF");
+  }
+}
+
+/**
+ * Resolve a cover image URL, local path, data URI, or raw base64 string into a
+ * data URI suitable for the Discord scheduled-event API.
+ *
+ * Accepted inputs (mirrors the send/media pattern):
+ *   - HTTPS/HTTP URL
+ *   - Local file path
+ *   - `data:<mime>;base64,<payload>` (returned as-is after validation)
+ */
 export async function resolveEventCoverImage(
   imageUrl: string,
-  opts?: { localRoots?: readonly string[] },
+  options?: { localRoots?: readonly string[]; readFile?: (filePath: string) => Promise<Buffer> },
 ): Promise<string> {
-  const media = await loadWebMediaRaw(imageUrl, DISCORD_MAX_EVENT_COVER_BYTES, {
-    localRoots: opts?.localRoots,
+  // Already a data URI — validate and pass through.
+  const dataUriMatch = imageUrl.match(/^data:(image\/[^;]+);base64,/);
+  if (dataUriMatch) {
+    const mime = dataUriMatch[1].toLowerCase();
+    validateEventImageType(mime);
+    const payload = imageUrl.slice(imageUrl.indexOf(",") + 1);
+    const padding = (payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0);
+    const size = Math.floor((payload.length * 3) / 4) - padding;
+    if (size > DISCORD_MAX_EVENT_COVER_BYTES) {
+      throw new Error(
+        `Event cover image exceeds 8 MB limit (${(size / 1024 / 1024).toFixed(1)} MB)`,
+      );
+    }
+    return imageUrl;
+  }
+
+  // URL or local file — load via the standard media pipeline.
+  const media = await loadWebMediaRaw(imageUrl, {
+    maxBytes: DISCORD_MAX_EVENT_COVER_BYTES,
+    localRoots: options?.localRoots,
+    readFile: options?.readFile,
   });
   const contentType = media.contentType?.toLowerCase();
-  if (!contentType || !ALLOWED_EVENT_COVER_TYPES.has(contentType)) {
-    throw new Error(
-      `Discord event cover images must be PNG, JPG, or GIF (got ${contentType ?? "unknown"})`,
-    );
-  }
+  validateEventImageType(contentType);
   return `data:${contentType};base64,${media.buffer.toString("base64")}`;
 }
 

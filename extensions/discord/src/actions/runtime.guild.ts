@@ -27,10 +27,10 @@ import {
   moveChannelDiscord,
   removeChannelPermissionDiscord,
   removeRoleDiscord,
+  resolveEventCoverImage,
   setChannelPermissionDiscord,
   uploadEmojiDiscord,
   uploadStickerDiscord,
-  resolveEventCoverImage,
 } from "../send.js";
 import { readDiscordParentIdParam } from "./runtime.shared.js";
 
@@ -51,6 +51,7 @@ export const discordGuildActionRuntime = {
   moveChannelDiscord,
   removeChannelPermissionDiscord,
   removeRoleDiscord,
+  resolveEventCoverImage,
   setChannelPermissionDiscord,
   uploadEmojiDiscord,
   uploadStickerDiscord,
@@ -97,7 +98,7 @@ export async function handleDiscordGuildAction(
   params: Record<string, unknown>,
   isActionEnabled: ActionGate<DiscordActionConfig>,
   cfg?: OpenClawConfig,
-  options?: { mediaLocalRoots?: readonly string[] },
+  options?: { mediaLocalRoots?: readonly string[]; mediaReadFile?: (filePath: string) => Promise<Buffer> },
 ): Promise<AgentToolResult<unknown>> {
   const accountId = readStringParam(params, "accountId");
   switch (action) {
@@ -308,6 +309,7 @@ export async function handleDiscordGuildAction(
       const image = imageUrl
         ? await discordGuildActionRuntime.resolveEventCoverImage(imageUrl, {
             localRoots: options?.mediaLocalRoots,
+            readFile: options?.mediaReadFile,
           })
         : undefined;
       const payload = {
@@ -320,6 +322,7 @@ export async function handleDiscordGuildAction(
         entity_metadata: entityType === 3 && location ? { location } : undefined,
         image,
         privacy_level: 2,
+        image,
       };
       const event = accountId
         ? await discordGuildActionRuntime.createScheduledEventDiscord(guildId, payload, {
