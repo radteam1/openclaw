@@ -91,6 +91,34 @@ function resolveRuntimeHooks(params?: {
   return params?.runtimeHooks ?? DEFAULT_PROVIDER_RUNTIME_HOOKS;
 }
 
+/**
+ * Heuristic to detect vision-capable models based on their model ID.
+ * OpenRouter models often follow naming patterns that indicate vision support.
+ */
+function isLikelyVisionModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  const visionPatterns = [
+    /vision/,
+    /\bvl\b/, // "vl" as a separate segment (e.g., qwen-vl, qwen2-vl-72b, MiniMax-VL-01)
+    /visual/,
+    /claude-3/,
+    /claude-opus-4/,
+    /claude-sonnet-4/,
+    /claude-haiku-4/,
+    /gpt-4o/,
+    /gpt-4-turbo/,
+    /gpt-4-vision/,
+    /gemini-1\.5/,
+    /gemini-2/,
+    /gemini-pro-vision/,
+    /gemini-flash/,
+    /llava/,
+    /llama-3\.2.*vision/,
+    /pixtral/,
+  ];
+  return visionPatterns.some((pattern) => pattern.test(lower));
+}
+
 function applyResolvedTransportFallback(params: {
   provider: string;
   cfg?: OpenClawConfig;
@@ -420,6 +448,7 @@ function resolvePluginDynamicModelWithRegistry(params: {
   runtimeHooks?: ProviderRuntimeHooks;
 }): Model<Api> | undefined {
   const { provider, modelId, modelRegistry, cfg, agentDir } = params;
+  const normalizedProvider = normalizeProviderId(provider);
   const runtimeHooks = params.runtimeHooks ?? DEFAULT_PROVIDER_RUNTIME_HOOKS;
   const providerConfig = resolveConfiguredProviderConfig(cfg, provider);
   const pluginDynamicModel = runtimeHooks.runProviderDynamicModel({
@@ -437,9 +466,26 @@ function resolvePluginDynamicModelWithRegistry(params: {
   if (!pluginDynamicModel) {
     return undefined;
   }
+  let resolvedPluginModel: Model<Api> = pluginDynamicModel;
+  // For OpenRouter, apply vision heuristic even when the plugin catalog resolves the model.
+  // The plugin's capability lookup may return an empty or text-only input list for models
+  // that actually support vision. Honor explicit user config first, then fall back to heuristic.
+  if (normalizedProvider === "openrouter") {
+    const configuredOpenRouterModel = providerConfig?.models?.find(
+      (candidate) => candidate.id === modelId,
+    );
+    const configuredInput = configuredOpenRouterModel?.input
+      ? configuredOpenRouterModel.input.filter((item) => item === "text" || item === "image")
+      : undefined;
+    if (configuredInput && configuredInput.length > 0) {
+      resolvedPluginModel = { ...resolvedPluginModel, input: configuredInput };
+    } else if (!resolvedPluginModel.input?.includes("image") && isLikelyVisionModel(modelId)) {
+      resolvedPluginModel = { ...resolvedPluginModel, input: ["text", "image"] };
+    }
+  }
   const overriddenDynamicModel = applyConfiguredProviderOverrides({
     provider,
-    discoveredModel: pluginDynamicModel,
+    discoveredModel: resolvedPluginModel,
     providerConfig,
     modelId,
     cfg,
@@ -463,6 +509,84 @@ function resolveConfiguredFallbackModel(params: {
 }): Model<Api> | undefined {
   const { provider, modelId, cfg, agentDir, runtimeHooks } = params;
   const providerConfig = resolveConfiguredProviderConfig(cfg, provider);
+  const normalizedProvider = normalizeProviderId(provider);
+
+  // OpenRouter is a pass-through proxy - any model ID available on OpenRouter
+  // should work without being pre-registered in the local catalog.
+  // This fallback uses heuristics when the plugin-based capability lookup returns nothing.
+  // Note: configured models with provider-level `api` return early via inlineMatch,
+  // so we rely on heuristic detection for vision support here, unless explicitly configured.
+  if (normalizedProvider === "openrouter") {
+    // Honor explicitly configured input from providerConfig.models before applying heuristic.
+    const configuredOpenRouterModel = providerConfig?.models?.find(
+      (candidate) => candidate.id === modelId,
+    );
+    const configuredInput = configuredOpenRouterModel?.input
+      ? configuredOpenRouterModel.input.filter((item) => item === "text" || item === "image")
+      : undefined;
+    const resolvedInput: Array<"text" | "image"> =
+      configuredInput && configuredInput.length > 0
+        ? configuredInput
+        : isLikelyVisionModel(modelId)
+          ? ["text", "image"]
+          : ["text"];
+
+    const providerHeaders = sanitizeModelHeaders(providerConfig?.headers, {
+      stripSecretRefMarkers: true,
+    });
+    const providerRequest = sanitizeConfiguredModelProviderRequest(providerConfig?.request);
+    const modelHeaders = sanitizeModelHeaders(configuredOpenRouterModel?.headers, {
+      stripSecretRefMarkers: true,
+    });
+
+    const openRouterApi =
+      configuredOpenRouterModel?.api ?? providerConfig?.api ?? "openai-completions";
+    const openRouterBaseUrl = providerConfig?.baseUrl ?? "https://openrouter.ai/api/v1";
+    const requestConfig = resolveProviderRequestConfig({
+      provider,
+      api: openRouterApi,
+      baseUrl: openRouterBaseUrl,
+      providerHeaders,
+      modelHeaders,
+      authHeader: providerConfig?.authHeader,
+      request: providerRequest,
+      capability: "llm",
+      transport: "stream",
+    });
+
+    return normalizeResolvedModel({
+      provider,
+      cfg,
+      agentDir,
+      model: attachModelProviderRequestTransport(
+        {
+          id: modelId,
+          name: modelId,
+          api: requestConfig.api ?? openRouterApi,
+          provider,
+          baseUrl: requestConfig.baseUrl,
+          reasoning: configuredOpenRouterModel?.reasoning ?? false,
+          input: resolvedInput,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow:
+            configuredOpenRouterModel?.contextWindow ??
+            providerConfig?.models?.[0]?.contextWindow ??
+            DEFAULT_CONTEXT_TOKENS,
+          contextTokens:
+            configuredOpenRouterModel?.contextTokens ?? providerConfig?.models?.[0]?.contextTokens,
+          // Align with OPENROUTER_DEFAULT_MAX_TOKENS in models-config.providers.ts
+          maxTokens:
+            configuredOpenRouterModel?.maxTokens ?? providerConfig?.models?.[0]?.maxTokens ?? 8192,
+          headers: requestConfig.headers,
+        } as Model<Api>,
+        providerRequest,
+      ),
+      runtimeHooks,
+    });
+  }
+
+  // Fallback for non-OpenRouter providers with custom providerConfig or mock models.
+  // OpenRouter returns early above using isLikelyVisionModel heuristic.
   const configuredModel = providerConfig?.models?.find((candidate) => candidate.id === modelId);
   const providerHeaders = sanitizeModelHeaders(providerConfig?.headers, {
     stripSecretRefMarkers: true,
