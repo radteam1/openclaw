@@ -216,7 +216,10 @@ export async function runWebSearch(
 
   const configuredFallbacks: string[] =
     search && "fallbacks" in search && Array.isArray(search.fallbacks)
-      ? search.fallbacks.filter((id): id is string => typeof id === "string")
+      ? search.fallbacks
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim().toLowerCase())
+          .filter((id) => id.length > 0)
       : [];
 
   // Build ordered provider chain: primary first, then configured fallbacks (no duplicates)
