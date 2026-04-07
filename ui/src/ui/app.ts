@@ -177,6 +177,8 @@ export class OpenClawApp extends LitElement {
   @state() chatAttachments: ChatAttachment[] = [];
   @state() chatManualRefreshInFlight = false;
   @state() navDrawerOpen = false;
+  chatAutostartPrompt: string | null = null;
+  chatAutostartPromptSessionKey: string | null = null;
 
   onSlashAction?: (action: string) => void;
 
@@ -204,6 +206,7 @@ export class OpenClawApp extends LitElement {
   @state() execApprovalError: string | null = null;
   @state() pendingGatewayUrl: string | null = null;
   pendingGatewayToken: string | null = null;
+  pendingChatAutostartPrompt: string | null = null;
 
   @state() configLoading = false;
   @state() configRaw = "{\n}\n";
@@ -737,8 +740,16 @@ export class OpenClawApp extends LitElement {
       return;
     }
     const nextToken = this.pendingGatewayToken?.trim() || "";
+    const nextAutostartPrompt = this.pendingChatAutostartPrompt?.trim() || null;
     this.pendingGatewayUrl = null;
     this.pendingGatewayToken = null;
+    this.pendingChatAutostartPrompt = null;
+    if (nextAutostartPrompt) {
+      this.chatAutostartPrompt = nextAutostartPrompt;
+      // Bind the promoted prompt to the current session so subsequent refresh
+      // cycles cannot run the one-shot autostart against a different session.
+      this.chatAutostartPromptSessionKey = this.sessionKey || null;
+    }
     applySettingsInternal(this as unknown as Parameters<typeof applySettingsInternal>[0], {
       ...this.settings,
       gatewayUrl: nextGatewayUrl,
@@ -750,6 +761,7 @@ export class OpenClawApp extends LitElement {
   handleGatewayUrlCancel() {
     this.pendingGatewayUrl = null;
     this.pendingGatewayToken = null;
+    this.pendingChatAutostartPrompt = null;
   }
 
   // Sidebar handlers for tool output viewing
