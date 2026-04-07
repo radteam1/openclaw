@@ -209,7 +209,7 @@ export async function runWebSearch(
   } else {
     const primaryResolved = resolveWebSearchDefinition({
       ...params,
-      preferRuntimeProviders: true,
+      preferRuntimeProviders: params.preferRuntimeProviders ?? true,
     });
     primaryProviderId = primaryResolved?.provider.id ?? "";
   }
@@ -241,7 +241,7 @@ export async function runWebSearch(
     const resolved = resolveWebSearchDefinition({
       ...params,
       providerId,
-      preferRuntimeProviders: true,
+      preferRuntimeProviders: params.preferRuntimeProviders ?? true,
     });
     if (!resolved) {
       continue;
