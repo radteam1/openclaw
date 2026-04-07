@@ -47,11 +47,16 @@ export {
   withProgressTotals,
 } from "./memory-core-host-runtime-cli.js";
 export {
+  appendMemoryHostEvent,
+  readMemoryHostEvents,
+  resolveMemoryHostEventLogPath,
+} from "./memory-core-host-events.js";
+export type { MemoryHostEvent } from "./memory-core-host-events.js";
+export {
+  resolveMemoryCorePluginConfig,
   formatMemoryDreamingDay,
   isSameMemoryDreamingDay,
-  MEMORY_DREAMING_PRESET_DEFAULTS,
-  normalizeMemoryDreamingMode,
-  resolveMemoryCorePluginConfig,
+  resolveMemoryDeepDreamingConfig,
   resolveMemoryDreamingConfig,
   resolveMemoryDreamingWorkspaces,
 } from "./memory-core-host-status.js";
