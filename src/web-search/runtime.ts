@@ -246,7 +246,8 @@ export async function runWebSearch(
       providerId,
       preferRuntimeProviders: params.preferRuntimeProviders ?? true,
     });
-    if (!resolved) {
+    // Skip if provider didn't resolve to the requested ID (resolveFallbackProviderId may substitute)
+    if (!resolved || resolved.provider.id !== providerId) {
       continue;
     }
 
