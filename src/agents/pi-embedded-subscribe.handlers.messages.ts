@@ -6,6 +6,7 @@ import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
 import { emitAgentEvent } from "../infra/agent-events.js";
 import { createInlineCodeState } from "../markdown/code-spans.js";
 import { resolveAssistantMessagePhase } from "../shared/chat-message-content.js";
+import { appendUniqueSuffix } from "../shared/text/join-segments.js";
 import {
   isMessagingToolDuplicateNormalized,
   normalizeTextForComparison,
@@ -275,12 +276,17 @@ export function handleMessageUpdate(
     } else if (content) {
       // KNOWN: Some providers resend full content on `text_end`.
       // We only append a suffix (or nothing) to keep output monotonic.
+      // NOTE: This logic intentionally discards `content` if it is already
+      // present anywhere in the `deltaBuffer` to prevent catastrophic
+      // duplication during heuristic merging.
       if (content.startsWith(ctx.state.deltaBuffer)) {
         chunk = content.slice(ctx.state.deltaBuffer.length);
       } else if (ctx.state.deltaBuffer.startsWith(content)) {
         chunk = "";
       } else if (!ctx.state.deltaBuffer.includes(content)) {
-        chunk = content;
+        chunk = appendUniqueSuffix(ctx.state.deltaBuffer, content, { minOverlap: 10 }).slice(
+          ctx.state.deltaBuffer.length,
+        );
       }
     }
   }
