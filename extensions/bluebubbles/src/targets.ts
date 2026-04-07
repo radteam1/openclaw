@@ -7,6 +7,14 @@ import {
   resolveServicePrefixedTarget,
 } from "openclaw/plugin-sdk/channel-targets";
 
+function normalizeOptionalString(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
 export type BlueBubblesService = "imessage" | "sms" | "auto";
 
 export type BlueBubblesTarget =
@@ -29,7 +37,7 @@ const CHAT_IDENTIFIER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 const CHAT_IDENTIFIER_HEX_RE = /^[0-9a-f]{24,64}$/i;
 
 function parseRawChatGuid(value: string): string | null {
-  const trimmed = value.trim();
+  const trimmed = normalizeOptionalString(value);
   if (!trimmed) {
     return null;
   }
@@ -37,9 +45,9 @@ function parseRawChatGuid(value: string): string | null {
   if (parts.length !== 3) {
     return null;
   }
-  const service = parts[0]?.trim();
-  const separator = parts[1]?.trim();
-  const identifier = parts[2]?.trim();
+  const service = normalizeOptionalString(parts[0]);
+  const separator = normalizeOptionalString(parts[1]);
+  const identifier = normalizeOptionalString(parts[2]);
   if (!service || !identifier) {
     return null;
   }
@@ -54,7 +62,7 @@ function stripPrefix(value: string, prefix: string): string {
 }
 
 function stripBlueBubblesPrefix(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = normalizeOptionalString(value) ?? "";
   if (!trimmed) {
     return "";
   }
@@ -65,7 +73,7 @@ function stripBlueBubblesPrefix(value: string): string {
 }
 
 function looksLikeRawChatIdentifier(value: string): boolean {
-  const trimmed = value.trim();
+  const trimmed = normalizeOptionalString(value);
   if (!trimmed) {
     return false;
   }
@@ -139,7 +147,7 @@ export function extractHandleFromChatGuid(chatGuid: string): string | null {
   const parts = chatGuid.split(";");
   // DM format: service;-;handle (3 parts, middle is "-")
   if (parts.length === 3 && parts[1] === "-") {
-    const handle = parts[2]?.trim();
+    const handle = normalizeOptionalString(parts[2]);
     if (handle) {
       return normalizeBlueBubblesHandle(handle);
     }
@@ -222,7 +230,7 @@ export function looksLikeBlueBubblesTargetId(raw: string, normalized?: string): 
     return true;
   }
   if (normalized) {
-    const normalizedTrimmed = normalized.trim();
+    const normalizedTrimmed = normalizeOptionalString(normalized);
     if (!normalizedTrimmed) {
       return false;
     }
@@ -346,7 +354,7 @@ export function parseBlueBubblesTarget(raw: string): BlueBubblesTarget {
 }
 
 export function parseBlueBubblesAllowTarget(raw: string): BlueBubblesAllowTarget {
-  const trimmed = raw.trim();
+  const trimmed = normalizeOptionalString(raw) ?? "";
   if (!trimmed) {
     return { kind: "handle", handle: "" };
   }
@@ -412,11 +420,11 @@ export function formatBlueBubblesChatTarget(params: {
   if (params.chatId && Number.isFinite(params.chatId)) {
     return `chat_id:${params.chatId}`;
   }
-  const guid = params.chatGuid?.trim();
+  const guid = normalizeOptionalString(params.chatGuid);
   if (guid) {
     return `chat_guid:${guid}`;
   }
-  const identifier = params.chatIdentifier?.trim();
+  const identifier = normalizeOptionalString(params.chatIdentifier);
   if (identifier) {
     return `chat_identifier:${identifier}`;
   }
