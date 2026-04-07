@@ -185,6 +185,7 @@ export const AgentDefaultsSchema = z
     typingMode: TypingModeSchema.optional(),
     heartbeat: HeartbeatSchema,
     maxConcurrent: z.number().int().positive().optional(),
+    nestedMaxConcurrent: z.number().int().positive().optional(),
     subagents: z
       .object({
         allowAgents: z.array(z.string()).optional(),
