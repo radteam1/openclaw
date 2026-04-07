@@ -13,6 +13,7 @@ import {
   resolveVideoGenerationMode,
   resolveVideoGenerationModeCapabilities,
 } from "../../video-generation/capabilities.js";
+import { resolveVideoGenerationSupportedDurations } from "../../video-generation/duration-support.js";
 import { parseVideoGenerationModelRef } from "../../video-generation/model-ref.js";
 import {
   generateVideo,
@@ -60,8 +61,9 @@ import {
 } from "./video-generate-tool.actions.js";
 
 const log = createSubsystemLogger("agents/tools/video-generate");
-const MAX_INPUT_IMAGES = 5;
+const MAX_INPUT_IMAGES = 9;
 const MAX_INPUT_VIDEOS = 4;
+const MAX_INPUT_AUDIOS = 3;
 const SUPPORTED_ASPECT_RATIOS = new Set([
   "1:1",
   "2:3",
@@ -73,6 +75,9 @@ const SUPPORTED_ASPECT_RATIOS = new Set([
   "9:16",
   "16:9",
   "21:9",
+  // Provider-specific sentinel: bypasses normalization and is forwarded as-is
+  // (e.g. Seedance uses "adaptive" to auto-detect the ratio from input image dimensions).
+  "adaptive",
 ]);
 
 const VideoGenerateToolSchema = Type.Object({
@@ -93,6 +98,17 @@ const VideoGenerateToolSchema = Type.Object({
       description: `Optional reference images (up to ${MAX_INPUT_IMAGES}).`,
     }),
   ),
+  imageRoles: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Optional semantic roles for the combined reference image list, parallel by index. " +
+        "The list is `image` (if provided) followed by each entry in `images`, in order, " +
+        "after de-duplication. " +
+        'Provider-interpreted; common values: "first_frame", "last_frame", ' +
+        '"reference_image". Entries beyond the combined image count are ignored. ' +
+        "Use an empty string to leave a position unset.",
+    }),
+  ),
   video: Type.Optional(
     Type.String({
       description: "Optional single reference video path or URL.",
@@ -101,6 +117,38 @@ const VideoGenerateToolSchema = Type.Object({
   videos: Type.Optional(
     Type.Array(Type.String(), {
       description: `Optional reference videos (up to ${MAX_INPUT_VIDEOS}).`,
+    }),
+  ),
+  videoRoles: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Optional semantic roles for the combined reference video list, parallel by index. " +
+        "The list is `video` (if provided) followed by each entry in `videos`, in order, " +
+        "after de-duplication. " +
+        'Provider-interpreted; common values: "reference_video". ' +
+        "Entries beyond the combined video count are ignored. " +
+        "Use an empty string to leave a position unset.",
+    }),
+  ),
+  audioRef: Type.Optional(
+    Type.String({
+      description: "Optional single reference audio path or URL (e.g. background music).",
+    }),
+  ),
+  audioRefs: Type.Optional(
+    Type.Array(Type.String(), {
+      description: `Optional reference audios (up to ${MAX_INPUT_AUDIOS}).`,
+    }),
+  ),
+  audioRoles: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Optional semantic roles for the combined reference audio list, parallel by index. " +
+        "The list is `audioRef` (if provided) followed by each entry in `audioRefs`, in order, " +
+        "after de-duplication. " +
+        'Provider-interpreted; common values: "reference_audio". ' +
+        "Entries beyond the combined audio count are ignored. " +
+        "Use an empty string to leave a position unset.",
     }),
   ),
   model: Type.Optional(
@@ -143,6 +191,12 @@ const VideoGenerateToolSchema = Type.Object({
   watermark: Type.Optional(
     Type.Boolean({
       description: "Optional watermark toggle when the provider supports it.",
+    }),
+  ),
+  providerOptions: Type.Optional(
+    Type.Record(Type.String(), Type.Unknown(), {
+      description:
+        "Optional provider-specific options (JSON object). Forwarded as-is to the active provider; core does not validate the contents. See individual provider documentation for supported keys.",
     }),
   ),
 });
@@ -196,7 +250,7 @@ function normalizeAspectRatio(raw: string | undefined): string | undefined {
     return normalized;
   }
   throw new ToolInputError(
-    "aspectRatio must be one of 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, or 21:9",
+    "aspectRatio must be one of 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9, or adaptive",
   );
 }
 
@@ -219,8 +273,8 @@ function readBooleanParam(params: Record<string, unknown>, key: string): boolean
 
 function normalizeReferenceInputs(params: {
   args: Record<string, unknown>;
-  singularKey: "image" | "video";
-  pluralKey: "images" | "videos";
+  singularKey: "image" | "video" | "audioRef";
+  pluralKey: "images" | "videos" | "audioRefs";
   maxCount: number;
 }): string[] {
   const single = readStringParam(params.args, params.singularKey);
@@ -267,6 +321,7 @@ function validateVideoGenerationCapabilities(params: {
   model?: string;
   inputImageCount: number;
   inputVideoCount: number;
+  inputAudioCount: number;
   size?: string;
   aspectRatio?: string;
   resolution?: VideoGenerationResolution;
@@ -328,6 +383,33 @@ function validateVideoGenerationCapabilities(params: {
       );
     }
   }
+  if (params.inputAudioCount > 0) {
+    // Default to 0: providers must explicitly declare maxInputAudios to accept audio inputs.
+    const maxInputAudios = caps.maxInputAudios ?? 0;
+    if (params.inputAudioCount > maxInputAudios) {
+      throw new ToolInputError(
+        maxInputAudios === 0
+          ? `${provider.id} does not support reference audio inputs.`
+          : `${provider.id} supports at most ${maxInputAudios} reference audio${maxInputAudios === 1 ? "" : "s"}.`,
+      );
+    }
+  }
+  if (
+    typeof params.durationSeconds === "number" &&
+    Number.isFinite(params.durationSeconds) &&
+    !resolveVideoGenerationSupportedDurations({
+      provider,
+      model: params.model,
+      inputImageCount: params.inputImageCount,
+      inputVideoCount: params.inputVideoCount,
+    }) &&
+    typeof caps.maxDurationSeconds === "number" &&
+    params.durationSeconds > caps.maxDurationSeconds
+  ) {
+    throw new ToolInputError(
+      `${provider.id} supports at most ${caps.maxDurationSeconds} seconds per video.`,
+    );
+  }
 }
 
 function formatIgnoredVideoGenerationOverride(override: VideoGenerationIgnoredOverride): string {
@@ -353,7 +435,7 @@ function defaultScheduleVideoGenerateBackgroundWork(work: () => Promise<void>) {
 
 async function loadReferenceAssets(params: {
   inputs: string[];
-  expectedKind: "image" | "video";
+  expectedKind: "image" | "video" | "audio";
   maxBytes?: number;
   workspaceDir?: string;
   sandboxConfig: { root: string; bridge: SandboxFsBridge; workspaceOnly: boolean } | null;
@@ -435,7 +517,9 @@ async function loadReferenceAssets(params: {
       ? params.expectedKind === "image"
         ? decodeDataUrl(resolvedInput)
         : (() => {
-            throw new ToolInputError("Video data: URLs are not supported for video_generate.");
+            throw new ToolInputError(
+              `${params.expectedKind} data: URLs are not supported for video_generate.`,
+            );
           })()
       : params.sandboxConfig
         ? await loadWebMedia(resolvedPath ?? resolvedInput, {
@@ -472,6 +556,10 @@ type ExecutedVideoGeneration = {
   provider: string;
   model: string;
   savedPaths: string[];
+  /** URLs of url-only assets (no local file saved). */
+  urlOnlyUrls: string[];
+  /** Total number of generated videos, including url-only assets not in savedPaths. */
+  count: number;
   contentText: string;
   details: Record<string, unknown>;
   wakeResult: string;
@@ -491,7 +579,9 @@ async function executeVideoGenerationJob(params: {
   filename?: string;
   loadedReferenceImages: LoadedReferenceAsset[];
   loadedReferenceVideos: LoadedReferenceAsset[];
+  loadedReferenceAudios: LoadedReferenceAsset[];
   taskHandle?: VideoGenerationTaskHandle | null;
+  providerOptions?: Record<string, unknown>;
 }): Promise<ExecutedVideoGeneration> {
   if (params.taskHandle) {
     recordVideoGenerationTaskProgress({
@@ -512,6 +602,8 @@ async function executeVideoGenerationJob(params: {
     watermark: params.watermark,
     inputImages: params.loadedReferenceImages.map((entry) => entry.sourceAsset),
     inputVideos: params.loadedReferenceVideos.map((entry) => entry.sourceAsset),
+    inputAudios: params.loadedReferenceAudios.map((entry) => entry.sourceAsset),
+    providerOptions: params.providerOptions,
   });
   if (params.taskHandle) {
     recordVideoGenerationTaskProgress({
@@ -519,8 +611,26 @@ async function executeVideoGenerationJob(params: {
       progressSummary: "Saving generated video",
     });
   }
+
+  // Partition assets: buffer-backed → saved to local file; url-only → delivered by URL.
+  // Assets with neither buffer nor url are a provider bug — surface an error rather than
+  // silently dropping the video and reporting a misleading success.
+  const urlOnlyVideos: Array<{ url: string; mimeType: string; fileName?: string }> = [];
+  const bufferVideos: Array<(typeof result.videos)[number] & { buffer: Buffer }> = [];
+  for (const video of result.videos) {
+    if (video.buffer) {
+      bufferVideos.push(video as (typeof result.videos)[number] & { buffer: Buffer });
+    } else if (video.url) {
+      urlOnlyVideos.push({ url: video.url, mimeType: video.mimeType, fileName: video.fileName });
+    } else {
+      throw new Error(
+        `Provider ${result.provider} returned a video asset with neither buffer nor url — cannot deliver.`,
+      );
+    }
+  }
+
   const savedVideos = await Promise.all(
-    result.videos.map((video) =>
+    bufferVideos.map((video) =>
       saveMediaBuffer(
         video.buffer,
         video.mimeType,
@@ -530,6 +640,8 @@ async function executeVideoGenerationJob(params: {
       ),
     ),
   );
+
+  const totalCount = savedVideos.length + urlOnlyVideos.length;
   const requestedDurationSeconds =
     result.normalization?.durationSeconds?.requested ??
     (typeof result.metadata?.requestedDurationSeconds === "number" &&
@@ -578,8 +690,12 @@ async function executeVideoGenerationJob(params: {
       typeof result.metadata?.requestedSize === "string" &&
       result.metadata.requestedSize === params.size &&
       Boolean(normalizedAspectRatio));
+  const allMediaUrls: string[] = [
+    ...savedVideos.map((video) => video.path),
+    ...urlOnlyVideos.map((video) => video.url),
+  ];
   const lines = [
-    `Generated ${savedVideos.length} video${savedVideos.length === 1 ? "" : "s"} with ${result.provider}/${result.model}.`,
+    `Generated ${totalCount} video${totalCount === 1 ? "" : "s"} with ${result.provider}/${result.model}.`,
     ...(warning ? [`Warning: ${warning}`] : []),
     typeof requestedDurationSeconds === "number" &&
     typeof normalizedDurationSeconds === "number" &&
@@ -587,22 +703,25 @@ async function executeVideoGenerationJob(params: {
       ? `Duration normalized: requested ${requestedDurationSeconds}s; used ${normalizedDurationSeconds}s.`
       : null,
     ...savedVideos.map((video) => `MEDIA:${video.path}`),
+    ...urlOnlyVideos.map((video) => `MEDIA:${video.url}`),
   ].filter((entry): entry is string => Boolean(entry));
 
   return {
     provider: result.provider,
     model: result.model,
     savedPaths: savedVideos.map((video) => video.path),
+    urlOnlyUrls: urlOnlyVideos.map((video) => video.url),
+    count: totalCount,
     contentText: lines.join("\n"),
     wakeResult: lines.join("\n"),
     details: {
       provider: result.provider,
       model: result.model,
-      count: savedVideos.length,
+      count: totalCount,
       media: {
-        mediaUrls: savedVideos.map((video) => video.path),
+        mediaUrls: allMediaUrls,
       },
-      paths: savedVideos.map((video) => video.path),
+      paths: allMediaUrls,
       ...(params.taskHandle
         ? {
             task: {
@@ -747,18 +866,36 @@ export function createVideoGenerateTool(options?: {
       });
       const audio = readBooleanParam(args, "audio");
       const watermark = readBooleanParam(args, "watermark");
+      const providerOptionsRaw = readSnakeCaseParamRaw(args, "providerOptions");
+      const providerOptions =
+        providerOptionsRaw != null && typeof providerOptionsRaw === "object"
+          ? (providerOptionsRaw as Record<string, unknown>)
+          : undefined;
       const imageInputs = normalizeReferenceInputs({
         args,
         singularKey: "image",
         pluralKey: "images",
         maxCount: MAX_INPUT_IMAGES,
       });
+      // *Roles: parallel string arrays giving each asset a semantic role hint.
+      // Use readSnakeCaseParamRaw so both camelCase and snake_case keys are accepted.
+      const parseRolesArg = (raw: unknown): string[] =>
+        (Array.isArray(raw) ? raw : []).map((r) => (typeof r === "string" ? r.trim() : ""));
+      const imageRoles = parseRolesArg(readSnakeCaseParamRaw(args, "imageRoles"));
       const videoInputs = normalizeReferenceInputs({
         args,
         singularKey: "video",
         pluralKey: "videos",
         maxCount: MAX_INPUT_VIDEOS,
       });
+      const videoRoles = parseRolesArg(readSnakeCaseParamRaw(args, "videoRoles"));
+      const audioInputs = normalizeReferenceInputs({
+        args,
+        singularKey: "audioRef",
+        pluralKey: "audioRefs",
+        maxCount: MAX_INPUT_AUDIOS,
+      });
+      const audioRoles = parseRolesArg(readSnakeCaseParamRaw(args, "audioRoles"));
 
       const selectedProvider = resolveSelectedVideoGenerationProvider({
         config: effectiveCfg,
@@ -771,18 +908,44 @@ export function createVideoGenerateTool(options?: {
         workspaceDir: options?.workspaceDir,
         sandboxConfig,
       });
+      // Attach roles to the loaded image assets (positional, by index into images[]).
+      for (let i = 0; i < loadedReferenceImages.length; i++) {
+        const role = imageRoles[i];
+        if (role) {
+          loadedReferenceImages[i].sourceAsset.role = role;
+        }
+      }
       const loadedReferenceVideos = await loadReferenceAssets({
         inputs: videoInputs,
         expectedKind: "video",
         workspaceDir: options?.workspaceDir,
         sandboxConfig,
       });
+      for (let i = 0; i < loadedReferenceVideos.length; i++) {
+        const role = videoRoles[i];
+        if (role) {
+          loadedReferenceVideos[i].sourceAsset.role = role;
+        }
+      }
+      const loadedReferenceAudios = await loadReferenceAssets({
+        inputs: audioInputs,
+        expectedKind: "audio",
+        workspaceDir: options?.workspaceDir,
+        sandboxConfig,
+      });
+      for (let i = 0; i < loadedReferenceAudios.length; i++) {
+        const role = audioRoles[i];
+        if (role) {
+          loadedReferenceAudios[i].sourceAsset.role = role;
+        }
+      }
       validateVideoGenerationCapabilities({
         provider: selectedProvider,
         model:
           parseVideoGenerationModelRef(model)?.model ?? model ?? selectedProvider?.defaultModel,
         inputImageCount: loadedReferenceImages.length,
         inputVideoCount: loadedReferenceVideos.length,
+        inputAudioCount: loadedReferenceAudios.length,
         size,
         aspectRatio,
         resolution,
@@ -815,13 +978,15 @@ export function createVideoGenerateTool(options?: {
               filename,
               loadedReferenceImages,
               loadedReferenceVideos,
+              loadedReferenceAudios,
               taskHandle,
+              providerOptions,
             });
             completeVideoGenerationTaskRun({
               handle: taskHandle,
               provider: executed.provider,
               model: executed.model,
-              count: executed.savedPaths.length,
+              count: executed.count,
               paths: executed.savedPaths,
             });
             try {
@@ -831,7 +996,9 @@ export function createVideoGenerateTool(options?: {
                 status: "ok",
                 statusLabel: "completed successfully",
                 result: executed.wakeResult,
-                mediaUrls: executed.savedPaths,
+                // Include both local saved paths and url-only remote URLs so the
+                // delivery layer can attach or link all generated videos.
+                mediaUrls: [...executed.savedPaths, ...executed.urlOnlyUrls],
               });
             } catch (error) {
               log.warn("Video generation completion wake failed after successful generation", {
@@ -931,13 +1098,15 @@ export function createVideoGenerateTool(options?: {
           filename,
           loadedReferenceImages,
           loadedReferenceVideos,
+          loadedReferenceAudios,
           taskHandle,
+          providerOptions,
         });
         completeVideoGenerationTaskRun({
           handle: taskHandle,
           provider: executed.provider,
           model: executed.model,
-          count: executed.savedPaths.length,
+          count: executed.count,
           paths: executed.savedPaths,
         });
 
