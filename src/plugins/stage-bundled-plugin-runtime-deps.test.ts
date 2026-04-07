@@ -3,7 +3,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanupTrackedTempDirs, makeTrackedTempDir } from "./test-helpers/fs-fixtures.js";
 
-type StageBundledPluginRuntimeDeps = (params?: { cwd?: string; repoRoot?: string }) => void;
+type StageBundledPluginRuntimeDeps = (params?: {
+  cwd?: string;
+  repoRoot?: string;
+  installAttempts?: number;
+  installPluginRuntimeDepsImpl?: (params: { packageJson: Record<string, unknown> }) => void;
+}) => void;
 
 async function loadStageBundledPluginRuntimeDeps(): Promise<StageBundledPluginRuntimeDeps> {
   const moduleUrl = new URL("../../scripts/stage-bundled-plugin-runtime-deps.mjs", import.meta.url);
