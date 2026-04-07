@@ -167,6 +167,13 @@ function resolveContainedSkillPath(params: {
   if (isPathInside(params.rootRealPath, candidateRealPath)) {
     return candidateRealPath;
   }
+  // Fallback: accept paths that are logically inside the root even when
+  // internal symlinks (e.g. dist-runtime SKILL.md → dist/) cause the
+  // resolved path to land outside the resolved root.
+  const resolvedCandidate = path.resolve(params.candidatePath);
+  if (isPathInside(params.rootDir, resolvedCandidate)) {
+    return candidateRealPath;
+  }
   warnEscapedSkillPath({
     source: params.source,
     rootDir: params.rootDir,
