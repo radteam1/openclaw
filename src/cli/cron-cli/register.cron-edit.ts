@@ -3,7 +3,6 @@ import type { CronJob } from "../../cron/types.js";
 import { danger } from "../../globals.js";
 import { sanitizeAgentId } from "../../routing/session-key.js";
 import { defaultRuntime } from "../../runtime.js";
-import { normalizeOptionalString } from "../../shared/string-coerce.js";
 import { addGatewayClientOptions, callGatewayFromCli } from "../gateway-rpc.js";
 import {
   applyExistingCronSchedulePatch,
@@ -12,9 +11,9 @@ import {
 import { getCronChannelOptions, parseDurationMs, warnIfCronSchedulerDisabled } from "./shared.js";
 import { resolveDefaultCronStaggerMs } from "../../cron/stagger.js";
 import {
-  normalizeOptionalText,
   normalizeRequiredName,
 } from "../../cron/service/normalize.js";
+import { normalizeOptionalString } from "../../shared/string-coerce.js";
 import { theme } from "../../terminal/theme.js";
 
 const assignIf = (
@@ -148,8 +147,8 @@ function computeDisplayAfter(
   }
   if (key === "description") {
     if (typeof patchVal === "string") {
-      const normalized = normalizeOptionalText(patchVal);
-      // normalizeOptionalText returns undefined when the value is blank/whitespace-only,
+      const normalized = normalizeOptionalString(patchVal);
+      // normalizeOptionalString returns undefined when the value is blank/whitespace-only,
       // which means the real update will clear the field. Return null here so
       // formatPatchValue renders "(cleared)" instead of the misleading "(unchanged)".
       return normalized === undefined ? null : normalized;
@@ -216,10 +215,6 @@ function buildCronPatchDiff(existing: CronJob, patch: Record<string, unknown>): 
   // Mirror the side-effect in applyJobPatch: when sessionTarget becomes "main",
   // any non-webhook delivery config is silently cleared by the real update path.
   // Show this as an explicit delivery → (cleared) line so the preview is accurate.
-  const effectiveSessionTarget =
-    typeof patch["sessionTarget"] === "string"
-      ? patch["sessionTarget"]
-      : existing.sessionTarget;
   if (effectiveSessionTarget === "main") {
     const effectiveDelivery =
       "delivery" in patch
