@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { FailoverError } from "../agents/failover-error.js";
 import type { OpenClawConfig } from "../config/config.js";
 import type { PluginWebSearchProviderEntry } from "../plugins/types.js";
 
@@ -287,6 +288,317 @@ describe("web search runtime", () => {
     ).resolves.toEqual({
       provider: "beta",
       result: { query: "runtime", provider: "beta", runtimeSelectedProvider: "beta" },
+    });
+  });
+
+  it("falls back to configured provider when primary fails with rate_limit", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async () => {
+            throw new FailoverError("rate limited", {
+              reason: "rate_limit",
+              provider: "primary",
+              status: 429,
+            });
+          },
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["fallback"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).resolves.toEqual({
+      provider: "fallback",
+      result: { query: "test", provider: "fallback" },
+    });
+  });
+
+  it("falls back to configured provider when primary fails with billing error", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async () => {
+            throw new FailoverError("billing issue", {
+              reason: "billing",
+              provider: "primary",
+              status: 402,
+            });
+          },
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["fallback"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).resolves.toEqual({
+      provider: "fallback",
+      result: { query: "test", provider: "fallback" },
+    });
+  });
+
+  it("throws immediately on non-retryable errors without trying fallback", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async () => {
+            throw new FailoverError("auth error", {
+              reason: "auth",
+              provider: "primary",
+              status: 401,
+            });
+          },
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["fallback"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).rejects.toThrow("auth error");
+  });
+
+  it("skips configured fallbacks when primary succeeds", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "primary" }),
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["fallback"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).resolves.toEqual({
+      provider: "primary",
+      result: { query: "test", provider: "primary" },
+    });
+  });
+
+  it("deduplicates providers in fallback chain", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "primary" }),
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    // primary is also in fallbacks list - should only be tried once
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["fallback", "primary"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).resolves.toEqual({
+      provider: "primary",
+      result: { query: "test", provider: "primary" },
+    });
+  });
+
+  it("skips typo'd fallback ids that resolve to different provider", async () => {
+    resolveRuntimeWebSearchProvidersMock.mockReturnValue([
+      createProvider({
+        pluginId: "primary-search",
+        id: "primary",
+        credentialPath: "tools.web.search.primary.apiKey",
+        autoDetectOrder: 1,
+        getCredentialValue: () => "primary-configured",
+        createTool: () => ({
+          description: "primary",
+          parameters: {},
+          execute: async () => {
+            throw new FailoverError("rate limited", {
+              reason: "rate_limit",
+              provider: "primary",
+              status: 429,
+            });
+          },
+        }),
+      }),
+      createProvider({
+        pluginId: "fallback-search",
+        id: "fallback",
+        credentialPath: "tools.web.search.fallback.apiKey",
+        autoDetectOrder: 2,
+        getCredentialValue: () => "fallback-configured",
+        createTool: () => ({
+          description: "fallback",
+          parameters: {},
+          execute: async (args) => ({ ...args, provider: "fallback" }),
+        }),
+      }),
+    ]);
+
+    // "typo" doesn't resolve to any provider, should be skipped and fall through to "fallback"
+    await expect(
+      runWebSearch({
+        config: {
+          tools: {
+            web: {
+              search: {
+                provider: "primary",
+                fallbacks: ["typo", "fallback"],
+              },
+            },
+          },
+        },
+        args: { query: "test" },
+      }),
+    ).resolves.toEqual({
+      provider: "fallback",
+      result: { query: "test", provider: "fallback" },
     });
   });
 });

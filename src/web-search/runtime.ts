@@ -1,11 +1,11 @@
+import { coerceToFailoverError } from "../agents/failover-error.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { logVerbose } from "../globals.js";
 import type {
   PluginWebSearchProviderEntry,
   WebSearchProviderToolDefinition,
 } from "../plugins/types.js";
-import { resolvePluginWebSearchProviders } from "../plugins/web-search-providers.runtime.js";
-import { resolveRuntimeWebSearchProviders } from "../plugins/web-search-providers.runtime.js";
+import { resolvePluginWebSearchProviders, resolveRuntimeWebSearchProviders } from "../plugins/web-search-providers.runtime.js";
 import { sortWebSearchProvidersForAutoDetect } from "../plugins/web-search-providers.shared.js";
 import { getActiveRuntimeWebToolsMetadata } from "../secrets/runtime-web-tools-state.js";
 import type { RuntimeWebSearchMetadata } from "../secrets/runtime-web-tools.types.js";
@@ -200,14 +200,83 @@ export function resolveWebSearchDefinition(
 export async function runWebSearch(
   params: RunWebSearchParams,
 ): Promise<{ provider: string; result: Record<string, unknown> }> {
-  const resolved = resolveWebSearchDefinition({ ...params, preferRuntimeProviders: true });
-  if (!resolved) {
-    throw new Error("web_search is disabled or no provider is available.");
+  const search = resolveSearchConfig(params.config);
+
+  // Determine primary provider: use explicit providerId or auto-detect
+  let primaryProviderId: string;
+  if (params.providerId) {
+    primaryProviderId = params.providerId;
+  } else {
+    const primaryResolved = resolveWebSearchDefinition({
+      ...params,
+      preferRuntimeProviders: params.preferRuntimeProviders ?? true,
+    });
+    primaryProviderId = primaryResolved?.provider.id ?? "";
   }
-  return {
-    provider: resolved.provider.id,
-    result: await resolved.definition.execute(params.args),
-  };
+
+  const configuredFallbacks: string[] =
+    search && "fallbacks" in search && Array.isArray(search.fallbacks)
+      ? search.fallbacks
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim().toLowerCase())
+          .filter((id) => id.length > 0)
+      : [];
+
+  // Build ordered provider chain: primary first, then configured fallbacks (no duplicates)
+  const seenProviderIds = new Set<string>();
+  const allProviderIds: string[] = [];
+
+  if (primaryProviderId && !seenProviderIds.has(primaryProviderId)) {
+    seenProviderIds.add(primaryProviderId);
+    allProviderIds.push(primaryProviderId);
+  }
+
+  for (const fallbackId of configuredFallbacks) {
+    if (fallbackId && !seenProviderIds.has(fallbackId)) {
+      seenProviderIds.add(fallbackId);
+      allProviderIds.push(fallbackId);
+    }
+  }
+
+  let lastError: unknown;
+
+  for (const providerId of allProviderIds) {
+    const normalizedProviderId = providerId.trim().toLowerCase();
+    const resolved = resolveWebSearchDefinition({
+      ...params,
+      providerId: normalizedProviderId,
+      preferRuntimeProviders: params.preferRuntimeProviders ?? true,
+    });
+    // Skip if provider didn't resolve to the requested ID (resolveFallbackProviderId may substitute)
+    if (!resolved || resolved.provider.id !== normalizedProviderId) {
+      continue;
+    }
+
+    try {
+      return {
+        provider: resolved.provider.id,
+        result: await resolved.definition.execute(params.args),
+      };
+    } catch (err) {
+      lastError = err;
+      const normalized = coerceToFailoverError(err, { provider: providerId });
+
+      // Only retry on rate_limit or billing errors; throw all others immediately
+      if (normalized) {
+        const reason = normalized.reason;
+        if (reason === "rate_limit" || reason === "billing") {
+          logVerbose(
+            `web_search: provider "${providerId}" failed with ${reason}, trying next fallback`,
+          );
+          continue;
+        }
+      }
+
+      throw err;
+    }
+  }
+
+  throw lastError ?? new Error("web_search is disabled or no provider is available.");
 }
 
 export const __testing = {
